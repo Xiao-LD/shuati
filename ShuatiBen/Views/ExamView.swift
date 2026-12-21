@@ -597,7 +597,7 @@ struct ExamView: View {
                                     .lineLimit(1)
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 10)
-                                    .foregroundStyle(source == option.0 ? Color.white : Color.primary)
+                                    .foregroundStyle(source == option.0 ? Theme.accentText : Color.primary)
                             }
                             .buttonStyle(.glass)
                             .tint(source == option.0 ? examAccent : nil)
@@ -1071,7 +1071,7 @@ struct ExamView: View {
                                         Text("\(pair.offset + 1)")
                                             .font(.body.weight(.semibold))
                                             .frame(width: 52, height: 52)
-                                            .foregroundStyle(done ? Color.white : Color.primary)
+                                            .foregroundStyle(done ? Theme.accentText : Color.primary)
                                             .glassEffect(done ? .regular.tint(examAccent).interactive()
                                                               : .regular.interactive(), in: .circle)
                                             .overlay(Circle().stroke(isCurrent ? examAccent : Color.clear, lineWidth: 2.5)

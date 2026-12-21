@@ -116,8 +116,10 @@ struct HomeView: View {
                         .font(.system(size: 30, weight: .bold))
                         .foregroundColor(Theme.textPrimary)
                     Text("Designed by @Xiao")
-                        .font(.caption)
+                        .font(.caption2)
                         .foregroundColor(Theme.textSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 Text("变配电中级工 · 高级工")
                     .font(.subheadline)
@@ -286,10 +288,11 @@ struct HomeView: View {
                 } label: {
                     Text(stats.done > 0 ? "继续刷题" : "开始刷题")
                         .font(.subheadline.weight(.semibold))
+                        .foregroundColor(Theme.accentText)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 42)
+                        .frame(height: 36)
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.glass)
                 .tint(Theme.accent)
                 NavigationLink {
                     WrongbookView(bank: bank)
@@ -298,7 +301,7 @@ struct HomeView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(Theme.red)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 42)
+                        .frame(height: 36)
                 }
                 .buttonStyle(.glass)
                 .tint(Theme.red)
@@ -354,9 +357,9 @@ struct HomeView: View {
                     .foregroundColor(Theme.accent)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
+            .cardStyle()
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.plain)
     }
 
     private var examSubtitle: String {

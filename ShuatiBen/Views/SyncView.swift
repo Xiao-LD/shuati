@@ -50,7 +50,6 @@ struct SyncView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("关闭") { dismiss() }
-                    .buttonStyle(.glass)
                 }
             }
             .onAppear(perform: prefill)

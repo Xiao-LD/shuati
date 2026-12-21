@@ -17,6 +17,8 @@ struct QuizView: View {
     @State private var pendingMode: QuizMode?
     @State private var autoWork: DispatchWorkItem?
     @State private var didJumpToStart: Bool = false
+    /// 切题方向：1 下一题（左滑入），-1 上一题（右滑入）。
+    @State private var slideDirection: Int = 1
 
     // MARK: - 当前状态
 
@@ -52,8 +54,15 @@ struct QuizView: View {
                 controlPanel
                 if let question = question {
                     questionCard(question)
+                        .id(question.index)
+                        .transition(.asymmetric(
+                            insertion: .move(edge: slideDirection >= 0 ? .trailing : .leading)
+                                .combined(with: .opacity),
+                            removal: .move(edge: slideDirection >= 0 ? .leading : .trailing)
+                                .combined(with: .opacity)))
                 } else {
                     emptyCard
+                        .transition(.opacity)
                 }
             }
             .padding(16)
@@ -64,7 +73,8 @@ struct QuizView: View {
         .safeAreaInset(edge: .bottom) {
             bottomBar
         }
-        .simultaneousGesture(swipeGesture)
+        .highPriorityGesture(swipeGesture)
+        .background(InteractivePopDisabler())
         .sheet(isPresented: $showTicket) {
             ticketSheet
         }
@@ -129,28 +139,36 @@ struct QuizView: View {
                 }
                 Spacer()
                 Button {
-                    store.settings.uiOpen.toggle()
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.85)) {
+                        store.settings.uiOpen.toggle()
+                    }
                 } label: {
                     HStack(spacing: 2) {
                         Text(store.settings.uiOpen ? "收起" : "设置")
                             .font(.subheadline)
-                        Image(systemName: store.settings.uiOpen ? "chevron.up" : "chevron.down")
+                        Image(systemName: "chevron.down")
                             .font(.caption.weight(.semibold))
+                            .rotationEffect(.degrees(store.settings.uiOpen ? 180 : 0))
                     }
                     .foregroundColor(Theme.accent)
                 }
             }
             if store.settings.uiOpen {
-                modeChips
-                typeChips
-                Toggle("选项打乱", isOn: $store.settings.shuffle)
-                Toggle("答对自动下一题", isOn: $store.settings.autoNext)
-                Toggle("背题模式", isOn: $store.settings.recite)
+                VStack(alignment: .leading, spacing: 10) {
+                    modeChips
+                    typeChips
+                    Toggle("选项打乱", isOn: $store.settings.shuffle)
+                    Toggle("答对自动下一题", isOn: $store.settings.autoNext)
+                    Toggle("背题模式", isOn: $store.settings.recite)
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .font(.subheadline)
         .tint(Theme.accent)
         .cardStyle()
+        .animation(.spring(response: 0.38, dampingFraction: 0.85),
+                   value: store.settings.uiOpen)
     }
 
     private var activeBadges: [String] {
@@ -174,7 +192,7 @@ struct QuizView: View {
                         .font(.subheadline.weight(selected ? .semibold : .regular))
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                        .foregroundColor(selected ? .white : Theme.textPrimary)
+                        .foregroundColor(selected ? Theme.accentText : Theme.textPrimary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
                 }
@@ -205,7 +223,7 @@ struct QuizView: View {
                         .font(.subheadline.weight(selected ? .semibold : .regular))
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                        .foregroundColor(selected ? .white
+                        .foregroundColor(selected ? Theme.accentText
                                          : option.count == 0 ? Theme.textSecondary.opacity(0.5)
                                          : Theme.textPrimary)
                         .frame(maxWidth: .infinity)
@@ -271,6 +289,7 @@ struct QuizView: View {
 
             if answered || recite {
                 answerBox(question)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -616,7 +635,10 @@ struct QuizView: View {
         }()
         return Button {
             cancelAuto()
-            store.jump(bank: bank, toQuestion: item.index)
+            slideDirection = (currentIndex.map { item.index >= $0 } ?? true) ? 1 : -1
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
+                store.jump(bank: bank, toQuestion: item.index)
+            }
             showTicket = false
             enterQuestion()
         } label: {
@@ -688,7 +710,10 @@ struct QuizView: View {
 
     private func submit(_ picked: [String]) {
         guard let index = currentIndex, !recite, !answered else { return }
-        let right = store.answer(bank: bank, index: index, picked: picked)
+        var right = false
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
+            right = store.answer(bank: bank, index: index, picked: picked)
+        }
         picks = picked
         if right && store.settings.autoNext && at < list.count - 1 {
             cancelAuto()
@@ -702,12 +727,35 @@ struct QuizView: View {
         cancelAuto()
         let target = at + step
         guard target >= 0, target < list.count else { return }
-        store.goToPosition(bank: bank, position: target,
-                           markSkipped: step > 0 && !recite)
+        slideDirection = step >= 0 ? 1 : -1
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
+            store.goToPosition(bank: bank, position: target,
+                               markSkipped: step > 0 && !recite)
+        }
     }
 
     private func cancelAuto() {
         autoWork?.cancel()
         autoWork = nil
+    }
+}
+
+/// 刷题页禁用系统边缘返回手势，避免左滑/右滑切题误触发返回主界面；
+/// 导航栏返回按钮仍可正常返回，离开页面自动恢复。
+private struct InteractivePopDisabler: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController {
+        let controller = UIViewController()
+        controller.view.isHidden = true
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIViewController, context: Context) {
+        DispatchQueue.main.async {
+            controller.navigationController?.interactivePopGestureRecognizer?.isEnabled = false
+        }
+    }
+
+    static func dismantleUIViewController(_ controller: UIViewController, coordinator: ()) {
+        controller.navigationController?.interactivePopGestureRecognizer?.isEnabled = true
     }
 }
