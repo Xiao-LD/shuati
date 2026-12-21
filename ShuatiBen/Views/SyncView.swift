@@ -243,11 +243,7 @@ struct SyncView: View {
             )
             diagnosticRow(title: "本机", value: sync.diagnostics.local.text)
             if let cloud = sync.diagnostics.cloud {
-                var value = cloud.text
-                if let updatedAt = sync.diagnostics.cloudUpdatedAt {
-                    value += "（更新于 \(SyncEngine.formatTime(updatedAt))）"
-                }
-                diagnosticRow(title: "云端", value: value)
+                diagnosticRow(title: "云端", value: cloud.text + (sync.diagnostics.cloudUpdatedAt.map { "（更新于 \(SyncEngine.formatTime($0))）" } ?? ""))
             } else {
                 diagnosticRow(title: "云端", value: "尚未检查（点「立即同步」或下面任一按钮会先读取云端）")
             }
