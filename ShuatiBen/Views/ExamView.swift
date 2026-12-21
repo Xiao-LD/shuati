@@ -30,7 +30,8 @@ private func examSourceLabel(_ source: String) -> String {
     case "high": return "高级工题库"
     case "moni": return "摸底试卷"
     case "mix": return "混合"
-    default: return "中级工题库"
+    case "mid": return "中级工题库"
+    default: return BankID(rawValue: source).name
     }
 }
 
@@ -38,8 +39,9 @@ private func examSourceBanks(_ source: String) -> [BankID] {
     switch source {
     case "high": return [.high]
     case "moni": return [.moni]
-    case "mix": return [.mid, .high, .moni]
-    default: return [.mid]
+    case "mix": return BankStore.allBankIDs
+    case "mid": return [.mid]
+    default: return [BankID(rawValue: source)]
     }
 }
 
@@ -48,6 +50,7 @@ private func examSourceKey(for bank: BankID) -> String {
     case .mid: return "mid"
     case .high: return "high"
     case .moni: return "moni"
+    default: return bank.rawValue
     }
 }
 
@@ -124,7 +127,7 @@ private struct ExamOptionRow: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 14).fill(background))
+        .glassInteractive(cornerRadius: 14, tint: state == .normal ? nil : borderColor.opacity(0.35))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(borderColor, lineWidth: state == .normal ? 1 : 1.5))
         .contentShape(RoundedRectangle(cornerRadius: 14))
     }
@@ -195,7 +198,7 @@ private struct ExamScoreSummary: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(20)
-        .background(RoundedRectangle(cornerRadius: 20).fill(Color.primary.opacity(0.04)))
+        .glassEffect(.regular, in: .rect(cornerRadius: 20))
     }
 }
 
@@ -274,10 +277,10 @@ private struct ExamReviewCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
+            .glassEffect(.regular, in: .rect(cornerRadius: 12))
         }
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 18).fill(Color.primary.opacity(0.03)))
+        .glassEffect(.regular, in: .rect(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.primary.opacity(0.08)))
     }
 }
@@ -410,7 +413,7 @@ private struct ExamHistoryView: View {
                 .foregroundStyle(.secondary)
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Color.primary.opacity(0.04)))
+        .glassEffect(.regular, in: .rect(cornerRadius: 16))
         .contentShape(RoundedRectangle(cornerRadius: 16))
     }
 }
@@ -536,7 +539,7 @@ struct ExamView: View {
 
     private func loadCfg() {
         let cfg = store.examCfg
-        source = ["mid", "high", "moni", "mix"].contains(cfg.source) ? cfg.source : "mid"
+        source = (["mid", "high", "moni", "mix"].contains(cfg.source) || cfg.source.hasPrefix("imp-")) ? cfg.source : "mid"
         singleText = "\(max(0, cfg.single))"
         multiText = "\(max(0, cfg.multi))"
         judgeText = "\(max(0, cfg.judge))"
@@ -579,22 +582,27 @@ struct ExamView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("题库来源")
                         .font(.headline)
+                    let sourceOptions: [(String, String)] = [("mid", "中级工"), ("high", "高级工"), ("moni", "摸底试卷")]
+                        + store.importedBanks.map { ($0.id, $0.name) }
+                        + [("mix", "混合")]
+                    ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach([("mid", "中级工"), ("high", "高级工"), ("moni", "摸底试卷"), ("mix", "混合")], id: \.0) { option in
+                        ForEach(sourceOptions, id: \.0) { option in
                             Button {
                                 source = option.0
                                 updateLimits()
                             } label: {
                                 Text(option.1)
                                     .font(.subheadline.weight(.semibold))
-                                    .frame(maxWidth: .infinity)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 14)
                                     .padding(.vertical, 10)
-                                    .background(RoundedRectangle(cornerRadius: 12)
-                                        .fill(source == option.0 ? examAccent : Color.primary.opacity(0.06)))
                                     .foregroundStyle(source == option.0 ? Color.white : Color.primary)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.glass)
+                            .tint(source == option.0 ? examAccent : nil)
                         }
+                    }
                     }
 
                     countRow(title: "单选", limit: limits["single"] ?? 0, text: $singleText)
@@ -629,11 +637,9 @@ struct ExamView: View {
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
-                            .background(RoundedRectangle(cornerRadius: 14)
-                                .fill(wantedTotal > 0 ? examAccent : Color.primary.opacity(0.15)))
-                            .foregroundStyle(.white)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.glassProminent)
+                    .tint(examAccent)
                     .disabled(wantedTotal == 0)
 
                     if wantedTotal == 0 {
@@ -644,7 +650,7 @@ struct ExamView: View {
                     }
                 }
                 .padding(16)
-                .background(RoundedRectangle(cornerRadius: 20).fill(Color.primary.opacity(0.04)))
+                .glassEffect(.regular, in: .rect(cornerRadius: 20))
 
                 Button {
                     showHistory = true
@@ -662,10 +668,9 @@ struct ExamView: View {
                             .foregroundStyle(.secondary)
                     }
                     .padding(16)
-                    .background(RoundedRectangle(cornerRadius: 16).fill(Color.primary.opacity(0.04)))
                     .contentShape(RoundedRectangle(cornerRadius: 16))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glass)
             }
             .padding(16)
         }
@@ -690,18 +695,18 @@ struct ExamView: View {
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(examAccent))
-                        .foregroundStyle(.white)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glassProminent)
+                .tint(examAccent)
                 Button("放弃") { showDiscardConfirm = true }
+                    .buttonStyle(.glass)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(examRed)
                     .padding(.horizontal, 8)
             }
         }
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 20).fill(examAccent.opacity(0.08)))
+        .glassEffect(.regular.tint(examAccent.opacity(0.35)), in: .rect(cornerRadius: 20))
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(examAccent.opacity(0.3)))
     }
 
@@ -719,16 +724,15 @@ struct ExamView: View {
             } label: {
                 Image(systemName: "minus")
                     .frame(width: 36, height: 36)
-                    .background(Circle().fill(Color.primary.opacity(0.06)))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.glass)
             TextField("0", text: text)
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(.center)
                 .font(.body.weight(.semibold))
                 .frame(width: 64)
                 .padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))
+                .glassEffect(.regular, in: .rect(cornerRadius: 10))
                 .focused($fieldFocused)
             Button {
                 let cap = limit ?? 600
@@ -736,9 +740,8 @@ struct ExamView: View {
             } label: {
                 Image(systemName: "plus")
                     .frame(width: 36, height: 36)
-                    .background(Circle().fill(Color.primary.opacity(0.06)))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.glass)
         }
     }
 
@@ -880,6 +883,7 @@ struct ExamView: View {
                 Text("没有正在进行的考试")
                     .foregroundStyle(.secondary)
                 Button("返回设置") { phase = .setup }
+                    .buttonStyle(.glass)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -907,7 +911,7 @@ struct ExamView: View {
                     .tint(color)
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 14).fill(color.opacity(0.08)))
+            .glassEffect(.regular.tint(color.opacity(0.30)), in: .rect(cornerRadius: 14))
         } else {
             let usedSec = max(0, Int(now.timeIntervalSince1970 - exam.startedAt / 1000))
             HStack {
@@ -980,16 +984,20 @@ struct ExamView: View {
             }
         }
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 18).fill(Color.primary.opacity(0.03)))
+        .glassEffect(.regular, in: .rect(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.primary.opacity(0.08)))
     }
 
     private func bottomBar(exam: ExamState, at: Int) -> some View {
+        GlassEffectContainer(spacing: 8) {
         HStack(spacing: 8) {
             Button("上一题") { go(to: at - 1) }
+                .buttonStyle(.glass)
                 .disabled(at == 0)
             Button("题卡") { showTicket = true }
+                .buttonStyle(.glass)
             Button("下一题") { go(to: at + 1) }
+                .buttonStyle(.glass)
                 .disabled(at >= exam.items.count - 1)
             Spacer()
             Button {
@@ -1003,15 +1011,14 @@ struct ExamView: View {
                     .fontWeight(.bold)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(examAccent))
-                    .foregroundStyle(.white)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.glassProminent)
+            .tint(examAccent)
         }
         .font(.subheadline.weight(.semibold))
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.bar)
+        }
     }
 
     private func choose(key: String, question q: Question) {
@@ -1064,8 +1071,9 @@ struct ExamView: View {
                                         Text("\(pair.offset + 1)")
                                             .font(.body.weight(.semibold))
                                             .frame(width: 52, height: 52)
-                                            .background(Circle().fill(done ? examAccent : Color.primary.opacity(0.06)))
                                             .foregroundStyle(done ? Color.white : Color.primary)
+                                            .glassEffect(done ? .regular.tint(examAccent).interactive()
+                                                              : .regular.interactive(), in: .circle)
                                             .overlay(Circle().stroke(isCurrent ? examAccent : Color.clear, lineWidth: 2.5)
                                                 .padding(-3))
                                     }
@@ -1093,6 +1101,7 @@ struct ExamView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭") { showTicket = false }
+                        .buttonStyle(.glass)
                 }
             }
         }
@@ -1166,9 +1175,8 @@ struct ExamView: View {
                                 .font(.headline)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.06)))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.glass)
                         Button {
                             phase = .setup
                             dismiss()
@@ -1177,10 +1185,9 @@ struct ExamView: View {
                                 .font(.headline)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(examAccent))
-                                .foregroundStyle(.white)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.glassProminent)
+                        .tint(examAccent)
                     }
 
                     ExamReviewSection(entry: entry)
@@ -1192,6 +1199,7 @@ struct ExamView: View {
                 Text("暂无成绩")
                     .foregroundStyle(.secondary)
                 Button("返回设置") { phase = .setup }
+                    .buttonStyle(.glass)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

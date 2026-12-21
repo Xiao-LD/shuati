@@ -7,6 +7,10 @@ struct HomeView: View {
     @State private var query: String = ""
     @State private var showSync: Bool = false
     @State private var resetTarget: BankID?
+    @State private var showImport: Bool = false
+    @State private var renameTarget: BankID?
+    @State private var renameText: String = ""
+    @State private var deleteTarget: BankID?
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -33,10 +37,11 @@ struct HomeView: View {
                     header
                     searchField
                     if trimmedQuery.isEmpty {
-                        ForEach(BankID.allCases, id: \.self) { bank in
+                        ForEach(store.allBankIDs, id: \.self) { bank in
                             bankCard(bank)
                         }
                         examCard
+                        importCard
                     } else {
                         searchSection
                     }
@@ -44,10 +49,33 @@ struct HomeView: View {
                 }
                 .padding(16)
             }
-            .background(Theme.pageBackground)
+            .background(Theme.ambientBackground)
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showSync) {
                 SyncView(store: store, sync: sync)
+            }
+            .sheet(isPresented: $showImport) {
+                ImportView()
+            }
+            .alert("重命名题库", isPresented: renameBinding) {
+                TextField("题库名称", text: $renameText)
+                Button("取消", role: .cancel) { renameTarget = nil }
+                Button("确定") {
+                    if let bank = renameTarget {
+                        let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !name.isEmpty { store.renameImportedBank(bank, to: name) }
+                    }
+                    renameTarget = nil
+                }
+            }
+            .alert("删除题库", isPresented: deleteBinding) {
+                Button("取消", role: .cancel) { deleteTarget = nil }
+                Button("删除", role: .destructive) {
+                    if let bank = deleteTarget { store.deleteImportedBank(bank) }
+                    deleteTarget = nil
+                }
+            } message: {
+                Text("题库和它的刷题记录、错题本都会被删掉，不能恢复。")
             }
             .alert("重新刷题", isPresented: resetAlertBinding) {
                 Button("取消", role: .cancel) { resetTarget = nil }
@@ -63,6 +91,14 @@ struct HomeView: View {
         }
     }
 
+    private var renameBinding: Binding<Bool> {
+        Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })
+    }
+
+    private var deleteBinding: Binding<Bool> {
+        Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } })
+    }
+
     private var resetAlertBinding: Binding<Bool> {
         Binding(
             get: { resetTarget != nil },
@@ -75,9 +111,14 @@ struct HomeView: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("刷题本")
-                    .font(.system(size: 30, weight: .bold))
-                    .foregroundColor(Theme.textPrimary)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("刷题本")
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundColor(Theme.textPrimary)
+                    Text("Designed by @Xiao")
+                        .font(.caption)
+                        .foregroundColor(Theme.textSecondary)
+                }
                 Text("变配电中级工 · 高级工")
                     .font(.subheadline)
                     .foregroundColor(Theme.textSecondary)
@@ -105,9 +146,8 @@ struct HomeView: View {
                 .foregroundColor(Theme.accent)
                 .padding(.horizontal, 12)
                 .frame(height: 40)
-                .background(Theme.accentSoft)
-                .cornerRadius(20)
             }
+            .buttonStyle(.glass)
             .accessibilityLabel("云同步")
         }
     }
@@ -133,12 +173,7 @@ struct HomeView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 44)
-        .background(Theme.cardBackground)
-        .cornerRadius(12)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Theme.separator.opacity(0.5), lineWidth: 0.5)
-        )
+        .glassEffect(.regular.interactive(), in: .capsule)
     }
 
     private var searchSection: some View {
@@ -197,10 +232,23 @@ struct HomeView: View {
                         .cornerRadius(10)
                 }
                 Menu {
-                    Button(role: .destructive) {
+                    Button {
                         resetTarget = bank
                     } label: {
                         Label("重新刷题", systemImage: "arrow.counterclockwise")
+                    }
+                    if bank.isImported {
+                        Button {
+                            renameText = bank.name
+                            renameTarget = bank
+                        } label: {
+                            Label("重命名", systemImage: "pencil")
+                        }
+                        Button(role: .destructive) {
+                            deleteTarget = bank
+                        } label: {
+                            Label("删除题库", systemImage: "trash")
+                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis")
@@ -238,12 +286,11 @@ struct HomeView: View {
                 } label: {
                     Text(stats.done > 0 ? "继续刷题" : "开始刷题")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 42)
-                        .background(Theme.accent)
-                        .cornerRadius(12)
                 }
+                .buttonStyle(.glassProminent)
+                .tint(Theme.accent)
                 NavigationLink {
                     WrongbookView(bank: bank)
                 } label: {
@@ -252,9 +299,9 @@ struct HomeView: View {
                         .foregroundColor(Theme.red)
                         .frame(maxWidth: .infinity)
                         .frame(height: 42)
-                        .background(Theme.redSoft)
-                        .cornerRadius(12)
                 }
+                .buttonStyle(.glass)
+                .tint(Theme.red)
             }
         }
         .cardStyle()
@@ -284,6 +331,32 @@ struct HomeView: View {
             .cardStyle()
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - 导入题库入口（模拟考试下面）
+
+    private var importCard: some View {
+        Button {
+            showImport = true
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("导入题库")
+                        .font(.headline)
+                        .foregroundColor(Theme.textPrimary)
+                    Text("Excel / 文字版 PDF 自动识别，导入后和内置题库一样刷")
+                        .font(.subheadline)
+                        .foregroundColor(Theme.textSecondary)
+                }
+                Spacer()
+                Image(systemName: "square.and.arrow.down")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(Theme.accent)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+        }
+        .buttonStyle(.glass)
     }
 
     private var examSubtitle: String {

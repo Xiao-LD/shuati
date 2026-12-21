@@ -50,6 +50,7 @@ struct SyncView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("关闭") { dismiss() }
+                    .buttonStyle(.glass)
                 }
             }
             .onAppear(perform: prefill)
@@ -131,6 +132,7 @@ struct SyncView: View {
                     Button(showPassword ? "隐藏" : "显示") {
                         showPassword.toggle()
                     }
+                    .buttonStyle(.glass)
                     .font(.footnote)
                 }
                 Button {
@@ -145,6 +147,8 @@ struct SyncView: View {
                         Spacer()
                     }
                 }
+                .buttonStyle(.glassProminent)
+                .tint(Theme.accent)
                 .disabled(sync.isWorking || identity.isEmpty || password.isEmpty)
             }
 
@@ -159,6 +163,7 @@ struct SyncView: View {
                     Button("改用邮箱验证码登录") {
                         tab = .email
                     }
+                    .buttonStyle(.glass)
                     .font(.footnote)
                 }
             }
@@ -177,6 +182,7 @@ struct SyncView: View {
                             }
                         }
                     }
+                    .buttonStyle(.glass)
                     .font(.footnote)
                     .disabled(sync.isWorking || countdown > 0 || email.isEmpty)
                 }
@@ -195,6 +201,8 @@ struct SyncView: View {
                         Spacer()
                     }
                 }
+                .buttonStyle(.glassProminent)
+                .tint(Theme.accent)
                 .disabled(sync.isWorking || email.isEmpty || code.isEmpty)
             }
         }
@@ -265,14 +273,18 @@ struct SyncView: View {
                     Spacer()
                 }
             }
+            .buttonStyle(.glassProminent)
+            .tint(Theme.accent)
             .disabled(sync.isWorking)
             Button("上传本机记录到云端") {
                 Task { await sync.forceUpload() }
             }
+            .buttonStyle(.glass)
             .disabled(sync.isWorking)
             Button("拉取云端记录到本机") {
                 Task { await sync.forcePull() }
             }
+            .buttonStyle(.glass)
             .disabled(sync.isWorking)
         }
 
@@ -280,6 +292,7 @@ struct SyncView: View {
             Button("退出登录", role: .destructive) {
                 Task { await sync.signOut() }
             }
+            .buttonStyle(.glass)
             .disabled(sync.isWorking)
         }
     }

@@ -58,7 +58,7 @@ struct QuizView: View {
             }
             .padding(16)
         }
-        .background(Theme.pageBackground)
+        .background(Theme.ambientBackground)
         .navigationTitle(bank.name)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
@@ -177,10 +177,9 @@ struct QuizView: View {
                         .foregroundColor(selected ? .white : Theme.textPrimary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
-                        .background(selected ? Theme.accent : Theme.pageBackground)
-                        .cornerRadius(10)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glass)
+                .tint(selected ? Theme.accent : nil)
             }
         }
     }
@@ -211,10 +210,9 @@ struct QuizView: View {
                                          : Theme.textPrimary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
-                        .background(selected ? Theme.accent : Theme.pageBackground)
-                        .cornerRadius(10)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glass)
+                .tint(selected ? Theme.accent : nil)
                 .disabled(option.count == 0)
             }
         }
@@ -263,13 +261,11 @@ struct QuizView: View {
                 } label: {
                     Text(picks.isEmpty ? "选好后点确认" : "确认（已选 \(picks.count) 项）")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
-                        .background(picks.isEmpty ? Theme.textSecondary.opacity(0.4) : Theme.accent)
-                        .cornerRadius(12)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glassProminent)
+                .tint(Theme.accent)
                 .disabled(picks.isEmpty)
             }
 
@@ -363,8 +359,8 @@ struct QuizView: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(colors.bg)
-            .cornerRadius(12)
+            .glassInteractive(cornerRadius: 12,
+                              tint: state == .normal ? nil : colors.border.opacity(0.35))
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
                     .stroke(colors.border, lineWidth: state == .normal ? 0.5 : 1.5)
@@ -392,8 +388,8 @@ struct QuizView: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 52)
-            .background(colors.bg)
-            .cornerRadius(12)
+            .glassInteractive(cornerRadius: 12,
+                              tint: state == .normal ? nil : colors.border.opacity(0.35))
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
                     .stroke(colors.border, lineWidth: state == .normal ? 0.5 : 1.5)
@@ -463,12 +459,11 @@ struct QuizView: View {
                 store.setMode(bank: bank, mode: .order, type: "all")
                 enterQuestion()
             }
+            .buttonStyle(.glassProminent)
+            .tint(Theme.accent)
             .font(.subheadline.weight(.semibold))
-            .foregroundColor(.white)
             .padding(.horizontal, 20)
             .frame(height: 42)
-            .background(Theme.accent)
-            .cornerRadius(12)
         }
         .frame(maxWidth: .infinity)
         .cardStyle()
@@ -485,6 +480,7 @@ struct QuizView: View {
     // MARK: - 底部栏
 
     private var bottomBar: some View {
+        GlassEffectContainer(spacing: 8) {
         HStack(spacing: 8) {
             barButton(title: "上一题", icon: "chevron.left", disabled: at <= 0 || list.isEmpty) {
                 go(step: -1)
@@ -507,11 +503,6 @@ struct QuizView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(Theme.cardBackground)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(Theme.separator.opacity(0.5))
-                .frame(height: 0.5)
         }
     }
 
@@ -528,7 +519,7 @@ struct QuizView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 48)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glass)
         .disabled(disabled)
     }
 
@@ -545,12 +536,13 @@ struct QuizView: View {
                 }
                 .padding(16)
             }
-            .background(Theme.pageBackground)
+            .background(Theme.ambientBackground)
             .navigationTitle("题卡 · \(bank.shortName)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("关闭") { showTicket = false }
+                        .buttonStyle(.glass)
                 }
             }
         }
@@ -634,8 +626,7 @@ struct QuizView: View {
                     .foregroundColor(fg)
                     .frame(maxWidth: .infinity)
                     .frame(height: 40)
-                    .background(bg)
-                    .cornerRadius(10)
+                    .glassInteractive(cornerRadius: 10, tint: bg.opacity(0.55))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10)
                             .stroke(isCurrent ? Theme.accent : Theme.separator.opacity(0.5),

@@ -88,7 +88,7 @@ private struct WBOptionRow: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 14).fill(background))
+        .glassInteractive(cornerRadius: 14, tint: state == .normal ? nil : borderColor.opacity(0.35))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(borderColor, lineWidth: state == .normal ? 1 : 1.5))
         .contentShape(RoundedRectangle(cornerRadius: 14))
     }
@@ -125,6 +125,7 @@ private struct WrongbookReviewView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭") { dismiss() }
+                        .buttonStyle(.glass)
                 }
             }
         }
@@ -198,11 +199,9 @@ private struct WrongbookReviewView: View {
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
-                            .background(RoundedRectangle(cornerRadius: 12)
-                                .fill(picks.isEmpty ? Color.primary.opacity(0.15) : wbAccent))
-                            .foregroundStyle(.white)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.glassProminent)
+                    .tint(wbAccent)
                     .disabled(picks.isEmpty)
                 }
 
@@ -224,12 +223,13 @@ private struct WrongbookReviewView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
+                    .glassEffect(.regular, in: .rect(cornerRadius: 12))
 
                     Button("重做本题") {
                         picksByIndex[entry.index] = []
                         revealed.remove(entry.index)
                     }
+                    .buttonStyle(.glass)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(wbAccent)
                 }
@@ -237,8 +237,10 @@ private struct WrongbookReviewView: View {
             .padding(16)
         }
         .safeAreaInset(edge: .bottom) {
+            GlassEffectContainer(spacing: 12) {
             HStack {
                 Button("上一题") { position = max(0, position - 1) }
+                    .buttonStyle(.glass)
                     .disabled(position == 0)
                 Spacer()
                 Text("\(position + 1) / \(entries.count)")
@@ -246,12 +248,13 @@ private struct WrongbookReviewView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("下一题") { position = min(entries.count - 1, position + 1) }
+                    .buttonStyle(.glass)
                     .disabled(position >= entries.count - 1)
             }
             .font(.subheadline.weight(.semibold))
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
-            .background(.bar)
+            }
         }
     }
 
@@ -371,6 +374,7 @@ struct WrongbookView: View {
                             Label("导出 CSV", systemImage: "square.and.arrow.up")
                                 .font(.subheadline.weight(.semibold))
                         }
+                        .buttonStyle(.glass)
                     }
                     Button(role: .destructive) {
                         showClearConfirm = true
@@ -378,6 +382,7 @@ struct WrongbookView: View {
                         Label("清空", systemImage: "trash")
                             .font(.subheadline.weight(.semibold))
                     }
+                    .buttonStyle(.glass)
                 }
                 .padding(.bottom, 2)
 
@@ -437,7 +442,7 @@ struct WrongbookView: View {
             .font(.caption)
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Color.primary.opacity(0.04)))
+        .glassInteractive(cornerRadius: 16)
         .contentShape(RoundedRectangle(cornerRadius: 16))
     }
 
