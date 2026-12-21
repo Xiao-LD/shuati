@@ -14,9 +14,14 @@ struct ImportView: View {
     @State private var keepIssues: Set<UUID> = []
     @State private var bankName: String = ""
     @State private var doneText: String?
+    // 解析完成时一次性算好的统计/问题列表，避免 body 每次重算 filter（滚动卡顿主因）
+    @State private var issues: [ImportedQuestion] = []
+    @State private var cleanCount = 0
+    @State private var typeCounts: [QuestionType: Int] = [:]
+    @State private var issuesExpanded = true
+    @State private var issueLimit = 50
 
-    private var clean: [ImportedQuestion] { questions.filter { $0.issue == nil } }
-    private var issues: [ImportedQuestion] { questions.filter { $0.issue != nil } }
+    private var finalCount: Int { cleanCount + keepIssues.count }
     private var finalQuestions: [ImportedQuestion] {
         questions.filter { $0.issue == nil || keepIssues.contains($0.id) }
     }
@@ -24,7 +29,7 @@ struct ImportView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     introCard
                     if parsing {
                         HStack(spacing: 10) {
@@ -100,41 +105,49 @@ struct ImportView: View {
     }
 
     private var previewSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        LazyVStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("解析结果")
-                    .font(.headline)
-                Text("共 \(questions.count) 题：单选 \(count(.single)) · 多选 \(count(.multi)) · 判断 \(count(.judge))；干净 \(clean.count) 题，有问题 \(issues.count) 题。")
-                    .font(.subheadline)
-                    .foregroundColor(Theme.textSecondary)
-                TextField("题库名称", text: $bankName)
-                    .textFieldStyle(.roundedBorder)
+                Text("解析结果").font(.headline)
+                Text("共 \(questions.count) 题：单选 \(typeCounts[.single] ?? 0) · 多选 \(typeCounts[.multi] ?? 0) · 判断 \(typeCounts[.judge] ?? 0)；干净 \(cleanCount) 题，有问题 \(issues.count) 题。")
+                    .font(.subheadline).foregroundColor(Theme.textSecondary)
+                TextField("题库名称", text: $bankName).textFieldStyle(.roundedBorder)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .cardStyle()
 
             if !issues.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("有问题的题（默认丢弃，勾选保留）")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(Theme.orange)
-                    ForEach(issues) { q in
-                        HStack(alignment: .top, spacing: 10) {
-                            Button {
+                VStack(alignment: .leading, spacing: 0) {
+                    Button {
+                        withAnimation(.snappy) { issuesExpanded.toggle() }
+                    } label: {
+                        HStack {
+                            Text("有问题的题（默认丢弃，勾选保留）")
+                                .font(.subheadline.weight(.semibold)).foregroundColor(Theme.orange)
+                            Spacer()
+                            Image(systemName: issuesExpanded ? "chevron.up" : "chevron.down")
+                                .foregroundColor(Theme.textSecondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, issuesExpanded ? 10 : 0)
+                    if issuesExpanded {
+                        // 分页渲染：默认 50 条，点「显示更多」再加，避免上千行玻璃按钮同时渲染
+                        ForEach(issues.prefix(issueLimit)) { q in
+                            IssueRow(question: q, kept: keepIssues.contains(q.id)) {
                                 if keepIssues.contains(q.id) { keepIssues.remove(q.id) }
                                 else { keepIssues.insert(q.id) }
-                            } label: {
-                                Image(systemName: keepIssues.contains(q.id) ? "checkmark.circle.fill" : "circle")
-                                    .foregroundColor(keepIssues.contains(q.id) ? Theme.accent : Theme.textSecondary)
                             }
-                            .buttonStyle(.glass)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(q.stem).font(.subheadline).lineLimit(2)
-                                Text(q.issue ?? "")
-                                    .font(.caption)
-                                    .foregroundColor(Theme.orange)
+                            .equatable()
+                        }
+                        if issues.count > issueLimit {
+                            Button("显示更多（已显示 \(issueLimit)/\(issues.count)）") {
+                                issueLimit += 100
                             }
-                            Spacer()
+                            .buttonStyle(.plain)
+                            .foregroundColor(Theme.accentText)
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 10)
                         }
                     }
                 }
@@ -142,22 +155,13 @@ struct ImportView: View {
                 .cardStyle()
             }
 
-            Button {
-                confirmImport()
-            } label: {
-                Text("导入 \(finalQuestions.count) 题")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+            Button { confirmImport() } label: {
+                Text("导入 \(finalCount) 题")
+                    .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
             }
-            .buttonStyle(.glassProminent)
-            .tint(Theme.accent)
-            .disabled(finalQuestions.isEmpty)
+            .buttonStyle(.glassProminent).tint(Theme.accent)
+            .disabled(finalCount == 0)
         }
-    }
-
-    private func count(_ type: QuestionType) -> Int {
-        questions.filter { $0.type == type }.count
     }
 
     private func handlePick(_ result: Result<[URL], Error>) {
@@ -170,6 +174,9 @@ struct ImportView: View {
             guard let url = urls.first else { return }
             parsing = true
             questions = []
+            issues = []
+            cleanCount = 0
+            typeCounts = [:]
             keepIssues = []
             bankName = url.deletingPathExtension().lastPathComponent
             DispatchQueue.global(qos: .userInitiated).async {
@@ -177,8 +184,17 @@ struct ImportView: View {
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 do {
                     let parsed = try BankImporter.parse(url: url)
+                    // 统计在后台线程一次算好，主线程只赋值
+                    let parsedIssues = parsed.filter { $0.issue != nil }
+                    var counts: [QuestionType: Int] = [:]
+                    for q in parsed { counts[q.type, default: 0] += 1 }
                     DispatchQueue.main.async {
                         questions = parsed
+                        issues = parsedIssues
+                        cleanCount = parsed.count - parsedIssues.count
+                        typeCounts = counts
+                        issueLimit = 50
+                        issuesExpanded = true
                         parsing = false
                     }
                 } catch {
@@ -197,6 +213,9 @@ struct ImportView: View {
         if store.addImportedBank(name: finalName, questions: finalQuestions) != nil {
             doneText = "已导入「\(finalName)」共 \(finalQuestions.count) 题，回到首页就能刷。"
             questions = []
+            issues = []
+            cleanCount = 0
+            typeCounts = [:]
             keepIssues = []
         } else {
             errorText = "保存题库失败，请重试。"
@@ -205,6 +224,36 @@ struct ImportView: View {
 }
 
 
+
+/// 问题题行：轻量纯色行（无玻璃/无阴影、固定高度），Equatable 避免滚动时重渲染。
+private struct IssueRow: View, Equatable {
+    let question: ImportedQuestion
+    let kept: Bool
+    let toggle: () -> Void
+    static func == (a: IssueRow, b: IssueRow) -> Bool {
+        a.question.id == b.question.id && a.kept == b.kept
+    }
+    var body: some View {
+        Button(action: toggle) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: kept ? "checkmark.circle.fill" : "circle")
+                    .foregroundColor(kept ? Theme.accent : Theme.textSecondary)
+                    .frame(width: 22, height: 22)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(question.stem).font(.subheadline).lineLimit(2)
+                        .foregroundColor(Theme.textPrimary)
+                        .multilineTextAlignment(.leading)
+                    Text(question.issue ?? "").font(.caption).lineLimit(1)
+                        .foregroundColor(Theme.orange)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(height: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
 
 /// 系统文档选择器桥接：SwiftUI fileImporter 配 [.data] 在用户真机上仍把
 /// xlsx/pdf 灰掉选不了，改用 UIDocumentPickerViewController。
