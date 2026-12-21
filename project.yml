@@ -19,6 +19,9 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: ShuatiBen
+        # 题库分片只用于仓库存储/CI 重组，不打包进 App
+        excludes:
+          - "Resources/banks/parts/**"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dashuyu.shuati
