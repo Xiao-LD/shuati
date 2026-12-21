@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct QuizView: View {
     let bank: BankID
@@ -10,6 +11,7 @@ struct QuizView: View {
     }
 
     @EnvironmentObject private var store: AppStore
+    @Environment(\.dismiss) private var dismiss
 
     @State private var picks: [String] = []
     @State private var optionOrder: [Int] = []
@@ -70,10 +72,22 @@ struct QuizView: View {
         .background(Theme.ambientBackground)
         .navigationTitle(bank.name)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    dismiss()
+                } label: {
+                    Label("返回", systemImage: "chevron.left")
+                }
+                .fixedSize()
+                .accessibilityLabel("返回")
+            }
+        }
         .safeAreaInset(edge: .bottom) {
             bottomBar
         }
-        .highPriorityGesture(swipeGesture)
+        .simultaneousGesture(swipeGesture)
         .background(InteractivePopDisabler())
         .sheet(isPresented: $showTicket) {
             ticketSheet
@@ -667,7 +681,7 @@ struct QuizView: View {
     // MARK: - 动作
 
     private var swipeGesture: some Gesture {
-        DragGesture(minimumDistance: 50)
+        DragGesture(minimumDistance: 30)
             .onEnded { value in
                 let width = value.translation.width
                 let height = value.translation.height
@@ -739,22 +753,96 @@ struct QuizView: View {
     }
 }
 
-/// 刷题页禁用系统边缘返回手势，避免左滑/右滑切题误触发返回主界面；
-/// 导航栏返回按钮仍可正常返回，离开页面自动恢复。
-private struct InteractivePopDisabler: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> UIViewController {
-        let controller = UIViewController()
-        controller.view.isHidden = true
-        return controller
+/// 刷题页禁用系统滑动返回：iOS 26 起除边缘 interactivePopGestureRecognizer 外，
+/// 还有全屏 interactiveContentPopGestureRecognizer，只禁边缘那个无效（用户真机已验证）。
+/// 这里两个都禁，并接管 delegate 让 shouldBegin 返回 false 双保险，
+/// 防止 SwiftUI 重新 enable；离开页面恢复原 delegate 与 enabled 状态。
+/// 导航栏返回改自定义按钮走 dismiss，不受影响。
+private struct InteractivePopDisabler: UIViewRepresentable {
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isHidden = true
+        view.isUserInteractionEnabled = false
+        context.coordinator.attach(to: view)
+        return view
     }
 
-    func updateUIViewController(_ controller: UIViewController, context: Context) {
-        DispatchQueue.main.async {
-            controller.navigationController?.interactivePopGestureRecognizer?.isEnabled = false
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.disable()
+    }
+
+    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        coordinator.restore()
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private weak var view: UIView?
+        private var saved: [(UIGestureRecognizer, UIGestureRecognizerDelegate?)] = []
+        private var attempts = 0
+
+        func attach(to view: UIView) {
+            self.view = view
+            DispatchQueue.main.async { [weak self] in self?.disable() }
         }
-    }
 
-    static func dismantleUIViewController(_ controller: UIViewController, coordinator: ()) {
-        controller.navigationController?.interactivePopGestureRecognizer?.isEnabled = true
+        func disable() {
+            guard let view = view else { return }
+            var responder: UIResponder? = view
+            var nav: UINavigationController?
+            while let current = responder {
+                if let controller = current as? UINavigationController {
+                    nav = controller
+                    break
+                }
+                if let controller = current as? UIViewController,
+                   let navigation = controller.navigationController {
+                    nav = navigation
+                    break
+                }
+                responder = current.next
+            }
+            guard let nav = nav else {
+                // 视图还没挂进导航层级时稍后重试，避免只在 update 时机错过就永远不生效。
+                attempts += 1
+                if attempts <= 30 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                        self?.disable()
+                    }
+                }
+                return
+            }
+            attempts = 0
+            var recognizers: [UIGestureRecognizer] = []
+            if let edge = nav.interactivePopGestureRecognizer {
+                recognizers.append(edge)
+            }
+            // iOS 26 全屏滑动返回手势，旧 SDK 无此属性，用 KVC 安全取。
+            if nav.responds(to: Selector(("interactiveContentPopGestureRecognizer"))),
+               let content = nav.value(forKey: "interactiveContentPopGestureRecognizer")
+                as? UIGestureRecognizer {
+                recognizers.append(content)
+            }
+            for recognizer in recognizers {
+                if !saved.contains(where: { $0.0 === recognizer }) {
+                    saved.append((recognizer, recognizer.delegate))
+                }
+                recognizer.isEnabled = false
+                recognizer.delegate = self
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            false
+        }
+
+        func restore() {
+            for (recognizer, delegate) in saved {
+                recognizer.delegate = delegate
+                recognizer.isEnabled = true
+            }
+            saved = []
+        }
     }
 }

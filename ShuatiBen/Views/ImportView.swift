@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// 导入题库：选文件后自动判断 Excel/PDF 解析，预览确认后生成新题库。
@@ -62,10 +63,15 @@ struct ImportView: View {
                         .fixedSize()
                 }
             }
-            .fileImporter(isPresented: $showPicker,
-                          allowedContentTypes: [.data],
-                          allowsMultipleSelection: false) { result in
-                handlePick(result)
+            .sheet(isPresented: $showPicker) {
+                DocumentPicker(
+                    onPick: { url in
+                        showPicker = false
+                        handlePick(.success([url]))
+                    },
+                    onCancel: { showPicker = false }
+                )
+                .ignoresSafeArea()
             }
         }
     }
@@ -198,3 +204,59 @@ struct ImportView: View {
     }
 }
 
+
+
+/// 系统文档选择器桥接：SwiftUI fileImporter 配 [.data] 在用户真机上仍把
+/// xlsx/pdf 灰掉选不了，改用 UIDocumentPickerViewController。
+/// 类型以 .item（public.item，一切文件都符合）打底保证可选，再显式声明
+/// xlsx/xls 的 imported UTType 与 pdf/spreadsheet；选错类型由解析层报错。
+/// asCopy: true 把文件复制到 App 临时目录，免 security scope 也能直接读。
+private struct DocumentPicker: UIViewControllerRepresentable {
+    var onPick: (URL) -> Void
+    var onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let types: [UTType] = [
+            .item,
+            .data,
+            .pdf,
+            .spreadsheet,
+            UTType(importedAs: "org.openxmlformats.spreadsheetml.sheet", conformingTo: .data),
+            UTType(importedAs: "com.microsoft.excel.xls", conformingTo: .data),
+        ]
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types,
+                                                    asCopy: true)
+        picker.delegate = context.coordinator
+        picker.allowsMultipleSelection = false
+        picker.shouldShowFileExtensions = true
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIDocumentPickerViewController,
+                                context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        var parent: DocumentPicker
+
+        init(parent: DocumentPicker) {
+            self.parent = parent
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController,
+                            didPickDocumentsAt urls: [URL]) {
+            if let url = urls.first {
+                parent.onPick(url)
+            } else {
+                parent.onCancel()
+            }
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            parent.onCancel()
+        }
+    }
+}
