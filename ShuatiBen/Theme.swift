@@ -6,6 +6,12 @@ enum Theme {
     /// 主色 #2f6fed
     static let accent = Color(red: 47.0 / 255.0, green: 111.0 / 255.0, blue: 237.0 / 255.0)
     static let accentSoft = accent.opacity(0.12)
+    /// 选中态文字色：浅色用深海盐蓝、深色提亮，保证浅玻璃上可读（勿用白字）
+    static let accentText = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 122.0 / 255.0, green: 168.0 / 255.0, blue: 255.0 / 255.0, alpha: 1)
+            : UIColor(red: 31.0 / 255.0, green: 84.0 / 255.0, blue: 196.0 / 255.0, alpha: 1)
+    })
 
     /// 答对绿 #1f9d55，深色下提亮保证对比度
     static let green = Color(uiColor: UIColor { trait in
