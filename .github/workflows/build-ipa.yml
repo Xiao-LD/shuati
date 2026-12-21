@@ -1,0 +1,103 @@
+name: Build IPA (unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    # macos-26 镜像带最新 Xcode（含 iOS 27 SDK 时即自动使用）。
+    # 若该镜像暂不可用，改成 macos-latest 即可，其余步骤不变；
+    # 切换到 iOS 27 SDK 只需 runner 的 Xcode 更新到对应版本，无需改代码。
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      # 题库 JSON 较大，仓库里以 gzip+base64 分片存放（parts/*.partNN），
+      # 编译前在此重组还原为原始 JSON，App 代码无需改动。
+      - name: Restore question banks from parts
+        run: |
+          python3 - <<'EOF'
+          import base64, gzip, glob, hashlib, os
+          banks = 'ShuatiBen/Resources/banks'
+          expected = {
+              'biandian-mid': '248c57ac372f8a7bd135be52bbabb096ad599f5890b7fcff504956984720085e',
+              'gaoji': '4f2ab2c1cc37ca0fe745ea969e22e48e5a411983d767226555134c86d67d6251',
+          }
+          for name, sha in expected.items():
+              parts = sorted(glob.glob(f'{banks}/parts/{name}.json.gz.b64.part*'))
+              assert parts, f'no parts for {name}'
+              b64 = ''.join(open(p).read().strip() for p in parts)
+              data = gzip.decompress(base64.b64decode(b64))
+              actual = hashlib.sha256(data).hexdigest()
+              assert actual == sha, f'{name} sha mismatch: {actual} != {sha}'
+              with open(f'{banks}/{name}.json', 'wb') as f:
+                  f.write(data)
+              print(name, len(data), 'bytes, sha256 ok, from', len(parts), 'parts')
+          EOF
+          ls -lh ShuatiBen/Resources/banks/
+
+      - name: Select latest Xcode
+        run: |
+          ls /Applications | grep -i xcode || true
+          LATEST=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
+          echo "Using $LATEST"
+          sudo xcode-select -s "$LATEST/Contents/Developer"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Build unsigned app
+        run: |
+          xcodebuild \
+            -project ShuatiBen.xcodeproj \
+            -scheme ShuatiBen \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Package IPA
+        run: |
+          APP=$(find build -name 'ShuatiBen.app' -maxdepth 6 | head -1)
+          echo "App: $APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -r ShuatiBen-unsigned.ipa Payload
+          ls -lh ShuatiBen-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ShuatiBen-unsigned-ipa
+          path: ShuatiBen-unsigned.ipa
+
+      # ---- 签名（由机主用自己的开发者证书完成，本 workflow 不含任何证书/密码）----
+      # 方式一（推荐，本地）：下载上面的未签名 IPA，用自己的证书签名工具
+      #   （如爱思助手 / Sideloadly / AltStore / 自有签名服务）签后安装。
+      # 方式二（CI 签名）：在仓库 Settings → Secrets and variables → Actions 添加：
+      #   CERT_P12_BASE64        开发者证书 .p12 的 base64
+      #   CERT_PASSWORD          .p12 密码
+      #   PROVISION_PROFILE_BASE64  描述文件 .mobileprovision 的 base64
+      #   KEYCHAIN_PASSWORD      临时钥匙串密码（自设）
+      # 然后取消下面步骤的注释并把 xcodebuild 改为带签名 archive/export。
+      # - name: Import signing certificate
+      #   env:
+      #     CERT_P12_BASE64: ${{ secrets.CERT_P12_BASE64 }}
+      #     CERT_PASSWORD: ${{ secrets.CERT_PASSWORD }}
+      #     PROVISION_PROFILE_BASE64: ${{ secrets.PROVISION_PROFILE_BASE64 }}
+      #     KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+      #   run: |
+      #     echo "$CERT_P12_BASE64" | base64 -d > cert.p12
+      #     security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+      #     security import cert.p12 -k build.keychain -P "$CERT_PASSWORD" -T /usr/bin/codesign
+      #     mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+      #     echo "$PROVISION_PROFILE_BASE64" | base64 -d > ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision
