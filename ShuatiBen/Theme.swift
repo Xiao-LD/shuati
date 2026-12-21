@@ -37,7 +37,11 @@ enum Theme {
     })
     static let orangeSoft = orange.opacity(0.13)
 
-    static let pageBackground = Color(uiColor: .systemGroupedBackground)
+    static let pageBackground = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 14.0 / 255.0, green: 18.0 / 255.0, blue: 25.0 / 255.0, alpha: 1)
+            : UIColor(red: 243.0 / 255.0, green: 246.0 / 255.0, blue: 251.0 / 255.0, alpha: 1)
+    })
     static let cardBackground = Color(uiColor: .secondarySystemGroupedBackground)
     static let textPrimary = Color(uiColor: .label)
     static let textSecondary = Color(uiColor: .secondaryLabel)
@@ -72,18 +76,16 @@ extension View {
 // MARK: - 原生液态玻璃（iOS 26+ glassEffect / .buttonStyle(.glass)，非自绘仿玻璃）
 
 extension Theme {
-    /// 页面氛围背景：海盐蓝光晕渐变，让玻璃卡片/按钮有可折射的底，深浅色自适应。
+    /// 页面纯色底：浅色海盐蓝极浅灰白、深色纯深色，无渐变光晕；玻璃卡片保留。
+    static let pageSolid = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 14.0 / 255.0, green: 18.0 / 255.0, blue: 25.0 / 255.0, alpha: 1)
+            : UIColor(red: 243.0 / 255.0, green: 246.0 / 255.0, blue: 251.0 / 255.0, alpha: 1)
+    })
+
     static var ambientBackground: some View {
-        ZStack {
-            Color(uiColor: .systemGroupedBackground)
-            RadialGradient(colors: [accent.opacity(0.28), .clear],
-                           center: .topLeading, startRadius: 0, endRadius: 420)
-            RadialGradient(colors: [Color.cyan.opacity(0.20), .clear],
-                           center: .bottomTrailing, startRadius: 0, endRadius: 460)
-            RadialGradient(colors: [Color.purple.opacity(0.12), .clear],
-                           center: .center, startRadius: 0, endRadius: 520)
-        }
-        .ignoresSafeArea()
+        pageSolid
+            .ignoresSafeArea()
     }
 }
 
