@@ -7,10 +7,9 @@ on:
 
 jobs:
   build:
-    # macos-26 镜像带最新 Xcode（含 iOS 27 SDK 时即自动使用）。
-    # 若该镜像暂不可用，改成 macos-latest 即可，其余步骤不变；
-    # 切换到 iOS 27 SDK 只需 runner 的 Xcode 更新到对应版本，无需改代码。
-    runs-on: macos-26
+    # xcode-27 镜像自带 Xcode 27 / iOS 27 SDK（macos-26 最高只有 Xcode 26）
+    runs-on: xcode-27
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -38,14 +37,13 @@ jobs:
           EOF
           ls -lh ShuatiBen/Resources/banks/
 
-      - name: Select latest Xcode
+      - name: Select newest Xcode 27
         run: |
-          ls /Applications | grep -i xcode || true
-          LATEST=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
-          echo "Using $LATEST"
-          sudo xcode-select -s "$LATEST/Contents/Developer"
+          ls -d /Applications/Xcode*.app
+          LATEST=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          if [ -n "$LATEST" ]; then sudo xcode-select -s "$LATEST"; fi
           xcodebuild -version
-          xcodebuild -showsdks | grep -i iphoneos || true
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Install XcodeGen
         run: brew install xcodegen
