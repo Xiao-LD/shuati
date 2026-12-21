@@ -59,7 +59,6 @@ struct ImportView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
-                        .buttonStyle(.glass)
                 }
             }
             .fileImporter(isPresented: $showPicker,

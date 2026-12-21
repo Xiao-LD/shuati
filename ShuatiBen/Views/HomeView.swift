@@ -109,22 +109,13 @@ struct HomeView: View {
     // MARK: - 头部
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("刷题本")
-                        .font(.system(size: 30, weight: .bold))
-                        .foregroundColor(Theme.textPrimary)
-                    Text("Designed by @Xiao")
-                        .font(.caption2)
-                        .foregroundColor(Theme.textSecondary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                Text("变配电中级工 · 高级工")
-                    .font(.subheadline)
-                    .foregroundColor(Theme.textSecondary)
-            }
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(alignment: .center, spacing: 12) {
+            Text("刷题本")
+                .font(.system(size: 30, weight: .bold))
+                .foregroundColor(Theme.textPrimary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
             Spacer()
             NavigationLink {
                 HelpView()
@@ -151,6 +142,19 @@ struct HomeView: View {
             }
             .buttonStyle(.glass)
             .accessibilityLabel("云同步")
+          }
+          HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("变配电中级工 · 高级工")
+                .font(.subheadline)
+                .foregroundColor(Theme.textSecondary)
+                .lineLimit(1)
+            Spacer()
+            Text("Designed by @Xiao")
+                .font(.caption2)
+                .foregroundColor(Theme.textSecondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+          }
         }
     }
 

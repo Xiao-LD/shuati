@@ -561,7 +561,6 @@ struct QuizView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("关闭") { showTicket = false }
-                        .buttonStyle(.glass)
                 }
             }
         }

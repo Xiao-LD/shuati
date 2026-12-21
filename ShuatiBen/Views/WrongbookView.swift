@@ -125,7 +125,6 @@ private struct WrongbookReviewView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭") { dismiss() }
-                        .buttonStyle(.glass)
                 }
             }
         }

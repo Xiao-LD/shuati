@@ -1101,7 +1101,6 @@ struct ExamView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭") { showTicket = false }
-                        .buttonStyle(.glass)
                 }
             }
         }
