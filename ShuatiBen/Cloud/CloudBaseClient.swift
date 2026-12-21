@@ -10,10 +10,11 @@ enum CloudBaseConfig {
     static let publishableKey = "eyJhbGciOiJSUzI1NiIsImtpZCI6Ijg2NjQzMGJmLWQxOTUtNDkyYS1iYjBhLWRkZmY3ZjNjNzFmYyJ9.eyJpc3MiOiJodHRwczovL3NodWF0aS1kM2dvM2huYjQ3ODA5OWE4Zi5hcC1zaGFuZ2hhaS50Y2ItYXBpLnRlbmNlbnRjbG91ZGFwaS5jb20iLCJzdWIiOiJhbm9uIiwiYXVkIjoic2h1YXRpLWQzZ28zaG5iNDc4MDk5YThmIiwiZXhwIjo0MTAxNTMzNjg1LCJpYXQiOjE3OTc4NTA0ODUsIm5vbmNlIjoiWTdicjdibFRRVjZIT3p6S1VIbnFYdyIsImF0X2hhc2giOiJZN2JyN2JsVFFWNkhPenpLVUhucVh3IiwibmFtZSI6IkFub255bW91cyIsInNjb3BlIjoiYW5vbnltb3VzIiwicHJvamVjdF9pZCI6InNodWF0aS1kM2dvM2huYjQ3ODA5OWE4ZiIsIm1ldGEiOnsicGxhdGZvcm0iOiJQdWJsaXNoYWJsZUtleSJ9LCJyb2xlIjoiYW5vbiIsImlzX2Fub255bW91cyI6dHJ1ZSwiYXBwX21ldGFkYXRhIjp7InByb3ZpZGVyIjoiYW5vbnltb3VzIiwicHJvdmlkZXJzIjpbImFub255bW91cyJdfSwidXNlcl9tZXRhZGF0YSI6eyJuYW1lIjoiQW5vbnltb3VzIn0sInVzZXJfdHlwZSI6IiIsImNsaWVudF90eXBlIjoiY2xpZW50X3VzZXIiLCJpc19zeXN0ZW1fYWRtaW4iOmZhbHNlfQ.CdoWP5jwtxN2k3U4yvWbR2ETgE56-Z8NC4j6SvvJUt25yJtrOEsS84gwO0DfSoQ87F-JmQOvQO5O5Rv5iyC-a6RzfXz6FguVX0FLb3RTYtSlxzOn2y1tjKKZNOeWnrB3reAiljI-z5W6HWgDZuhjGl6-C9Z4WEqvB-50NioLl4Ry7hPQJPrhvkk-f6Xk_4w1qlu2x1-itxWMnwTQpeAhu3cXmN0vXpufCUsiIFBodGRyiZEFsqST6-a7AVlrSvfhg81AlQz3sG1EcBqdZmECCPZUbgB1GDy7izjI1zsAsfQivHAj0DelBqqOy5gq-HVx7wMFh41fUESmn76gUc4JFw"
     static let collection = "sync"
 
-    /// Auth 域：SDK 3.11.4 中 apiOrigin = https://{env}.{region}.tcb-api.tencentcloudapi.com，
-    /// apiPath = /auth，client_id 查询参数默认等于 env。
+    /// Auth 域：SDK 3.11.4 实际请求 https://{env}.api.tcloudbasegateway.com/auth
+    /// （实测 tcb-api.tencentcloudapi.com 域名在 PG 环境返回 SDK_UPGRADE_REQUIRED，
+    /// 且响应无 token，是「登录未返回有效凭据」的根源）。
     static var authBaseURL: String {
-        "https://\(envID).\(region).tcb-api.tencentcloudapi.com/auth"
+        "https://\(envID).api.tcloudbasegateway.com/auth"
     }
 
     /// 数据库网关：https://{env}.api.tcloudbasegateway.com/v1
@@ -167,7 +168,7 @@ enum CloudBaseError: LocalizedError {
         if all.contains("user_not_found") || all.contains("用户不存在") || all.contains("账号不存在") {
             return .userNotFound("")
         }
-        if all.contains("invalid_credentials") || all.contains("invalid_password")
+        if all.contains("invalid_username_or_password") || all.contains("invalid_credentials") || all.contains("invalid_password")
             || all.contains("password_incorrect") || all.contains("密码错误") || all.contains("凭据无效") {
             return .invalidCredentials("")
         }
@@ -241,6 +242,7 @@ final class CloudBaseClient {
     private(set) var session: CloudSession?
     private var pendingVerification: VerificationChallenge?
     private let urlSession: URLSession
+    private static let deviceID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
 
     var hasSession: Bool { session != nil }
     var sessionUser: CloudUser? { session?.user }
@@ -642,6 +644,9 @@ final class CloudBaseClient {
             : CloudBaseConfig.publishableKey
         request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         request.setValue(UUID().uuidString, forHTTPHeaderField: "X-Request-Id")
+        request.setValue("@cloudbase/js-sdk/3.11.4", forHTTPHeaderField: "X-SDK-Version")
+        request.setValue("zh-CN", forHTTPHeaderField: "Accept-Language")
+        request.setValue(Self.deviceID, forHTTPHeaderField: "x-device-id")
         if let body {
             request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         }
@@ -681,6 +686,9 @@ final class CloudBaseClient {
         }
         if code.isEmpty {
             code = Self.stringValue(json, keys: ["error_code", "errCode"]) ?? ""
+        }
+        if code.isEmpty, let codeString = json["code"] as? String, !codeString.isEmpty {
+            code = codeString
         }
         if message.isEmpty {
             message = Self.stringValue(json, keys: ["message", "msg", "error_description", "errorMessage"]) ?? ""
