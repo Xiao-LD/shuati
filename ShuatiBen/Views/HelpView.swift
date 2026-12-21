@@ -1,0 +1,71 @@
+import SwiftUI
+
+struct HelpView: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                section(title: "刷题", lines: [
+                    "首页点题库卡片进入刷题，会从上次刷到的位置继续。",
+                    "顺序 / 随机 / 只看错题 / 只看收藏四种模式可切换，切换后从第一题开始；还能按单选、多选、判断筛选题型。",
+                    "单选和判断点选即判对错；多选先选好再点「确认」。答错的题会自动进错题本，答对后从错题队列移除（错题本里保留）。",
+                    "选项打乱：把选项顺序打乱显示，判题仍按原答案；判断题不打乱。",
+                    "答对自动下一题：答对后短暂停留自动前进；答错停留看解析。",
+                    "背题模式：直接标出正确答案并显示解析，不作答、不计成绩，适合快速过题。",
+                    "左右滑动或点上一题 / 下一题切题；没答就点下一题会记为跳过，之后回来还能再答。",
+                    "星标收藏题目；题卡可按题型分组查看全库进度，点题号直接跳转。",
+                    "首页搜索框输入题干关键词，可跨三个题库搜题，点结果直达该题。",
+                    "题库卡片右上角菜单里有「重新刷题」：只清空作答记录和正确率，收藏、错题本、考试历史都保留。"
+                ])
+
+                section(title: "错题本", lines: [
+                    "每个题库有独立错题本，首页题库卡片上可进入。",
+                    "刷题和模拟考试中答错的题都会记进来，并统计错的次数和最近一次错选。",
+                    "在错题本里重做答对，不会自动删掉错题记录；确认掌握后可在错题本里清空。"
+                ])
+
+                section(title: "模拟考试", lines: [
+                    "可按单选 / 多选 / 判断的数量抽题，题源可选单个题库或混合，可设考试时长（也可不限时）。",
+                    "考试中途退出进度会保留，回来可以接着考；到时自动交卷。",
+                    "交卷后显示得分、各题型正确情况和逐题回顾，答错的题进对应题库的错题本。",
+                    "历次考试成绩保存在考试历史里（最近 50 场）。"
+                ])
+
+                section(title: "云同步", lines: [
+                    "点首页右上角云同步按钮登录账号，刷题记录、错题本、考试历史会同步到云端，换手机登录同一账号即可拉回。",
+                    "同一账号同时只能在一台设备上保持登录：在另一台设备登录，这台会被挤下线。记录在云端不会丢，重新登录即可继续。",
+                    "没登录时记录只保存在本机；卸载 App 会清掉本机记录，卸载前请先登录同步。"
+                ])
+
+                section(title: "注意事项", lines: [
+                    "三本题库的进度、错题、收藏互相独立，互不影响。",
+                    "题目有误或解析有问题，反馈邮箱：txtx1018@163.com。",
+                    "关注公众号「悲伤的笑嘻嘻」，获取更新消息和反馈入口。"
+                ])
+            }
+            .padding(16)
+        }
+        .background(Theme.pageBackground)
+        .navigationTitle("使用说明")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func section(title: String, lines: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.headline)
+                .foregroundColor(Theme.textPrimary)
+            ForEach(lines, id: \.self) { line in
+                HStack(alignment: .top, spacing: 6) {
+                    Text("·")
+                        .foregroundColor(Theme.accent)
+                    Text(line)
+                        .foregroundColor(Theme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.subheadline)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+    }
+}
