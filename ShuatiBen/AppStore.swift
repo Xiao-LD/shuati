@@ -16,6 +16,10 @@ final class AppStore: ObservableObject {
         didSet { if !isImporting { persistExamCfg() } }
     }
     @Published var history: [HistoryEntry] = []
+    @Published var importedBanks: [ImportedBankMeta] = []
+
+    /// 内置三本 + 导入题库（首页展示顺序）。
+    var allBankIDs: [BankID] { BankID.builtins + importedBanks.map { $0.bankID } }
 
     /// 每次保存记录（进度/错题本/考试/历史）后回调，供云同步防抖上传。
     /// settings / examCfg 变更不触发。
@@ -49,9 +53,10 @@ final class AppStore: ObservableObject {
     // MARK: - 加载与清洗
 
     private func loadAll() {
+        importedBanks = ImportedBankStore.metas()
         var loadedProgress: [BankID: Progress] = [:]
         var loadedWrongbooks: [BankID: Wrongbook] = [:]
-        for bank in BankID.allCases {
+        for bank in allBankIDs {
             loadedProgress[bank] = sanitize(decode(Progress.self, key: progressKey(bank)) ?? Progress(),
                                             bank: bank)
             loadedWrongbooks[bank] = sanitize(decode(Wrongbook.self, key: wrongbookKey(bank)) ?? Wrongbook(),
@@ -60,7 +65,7 @@ final class AppStore: ObservableObject {
         progress = loadedProgress
         wrongbooks = loadedWrongbooks
         // 队列为空或顺序模式题量对不上（题库补题）时按当前模式重建，不丢已答记录。
-        for bank in BankID.allCases {
+        for bank in allBankIDs {
             guard var p = progress[bank] else { continue }
             let expected = buildList(bank: bank, mode: .order, type: p.type)
             if p.list.isEmpty || (p.mode == .order && p.list.count != expected.count) {
@@ -424,6 +429,46 @@ final class AppStore: ObservableObject {
         notifyChange()
     }
 
+    // MARK: - 导入题库
+
+    /// 导入题库的进度/错题键只存本机，不进云同步（题库文件不在云端，
+    /// 同步过去别的设备也打不开，还会被网页版拉取时误删）。
+    static func isImportedKey(_ key: String) -> Bool { key.contains(".imp-") }
+
+    @discardableResult
+    func addImportedBank(name: String, questions: [ImportedQuestion]) -> BankID? {
+        guard let meta = ImportedBankStore.add(name: name, questions: questions) else { return nil }
+        importedBanks = ImportedBankStore.metas()
+        let bank = meta.bankID
+        var p = Progress()
+        progress[bank] = p
+        p.list = buildList(bank: bank, mode: .order, type: "all")
+        progress[bank] = p
+        wrongbooks[bank] = Wrongbook()
+        persistProgress(bank)
+        persistWrongbook(bank)
+        return bank
+    }
+
+    func renameImportedBank(_ bank: BankID, to name: String) {
+        ImportedBankStore.rename(bank, to: name)
+        importedBanks = ImportedBankStore.metas()
+    }
+
+    func deleteImportedBank(_ bank: BankID) {
+        ImportedBankStore.delete(bank)
+        importedBanks = ImportedBankStore.metas()
+        progress[bank] = nil
+        wrongbooks[bank] = nil
+        defaults.removeObject(forKey: progressKey(bank))
+        defaults.removeObject(forKey: wrongbookKey(bank))
+        defaults.removeObject(forKey: wrongbookResetKey(bank))
+        // 考试/历史里引用已删题库的题在下次 loadAll 时会被 sanitize 清掉
+        if let state = exam, state.items.contains(where: { $0.bank == bank }) {
+            clearExam()
+        }
+    }
+
     // MARK: - 云同步对接
 
     /// 收集所有 qb.* 键的 JSON 字符串（不含同步自身的 qb.cloudSync），
@@ -431,7 +476,7 @@ final class AppStore: ObservableObject {
     func exportSyncData() -> [String: String] {
         var data: [String: String] = [:]
         for (key, value) in defaults.dictionaryRepresentation() {
-            guard key.hasPrefix("qb."), key != cloudSyncKey,
+            guard key.hasPrefix("qb."), key != cloudSyncKey, !Self.isImportedKey(key),
                   let text = value as? String else { continue }
             data[key] = text
         }
@@ -446,10 +491,10 @@ final class AppStore: ObservableObject {
         isImporting = true
         defer { isImporting = false }
         for key in defaults.dictionaryRepresentation().keys
-        where key.hasPrefix("qb.") && key != cloudSyncKey && data[key] == nil {
+        where key.hasPrefix("qb.") && key != cloudSyncKey && !Self.isImportedKey(key) && data[key] == nil {
             defaults.removeObject(forKey: key)
         }
-        for (key, value) in data where key.hasPrefix("qb.") && key != cloudSyncKey {
+        for (key, value) in data where key.hasPrefix("qb.") && key != cloudSyncKey && !Self.isImportedKey(key) {
             defaults.set(value, forKey: key)
         }
         loadAll()

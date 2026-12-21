@@ -2,16 +2,28 @@ import Foundation
 
 // MARK: - 题库标识
 
-enum BankID: String, CaseIterable, Codable {
-    case mid = "biandian-mid"
-    case high = "gaoji"
-    case moni = "moni"
+/// 题库标识。内置三本 rawValue 与网页版一致；导入题库为 "imp-<随机>"。
+/// Codable 编码为纯字符串，与网页版 ExamItem.bank 格式兼容。
+struct BankID: RawRepresentable, Hashable, Codable {
+    let rawValue: String
+    init(rawValue: String) { self.rawValue = rawValue }
+
+    static let mid = BankID(rawValue: "biandian-mid")
+    static let high = BankID(rawValue: "gaoji")
+    static let moni = BankID(rawValue: "moni")
+    static let builtins: [BankID] = [.mid, .high, .moni]
+    /// 兼容旧代码：仅内置三本。含导入题库的完整列表见 BankStore.allBankIDs。
+    static let allCases: [BankID] = builtins
+
+    var isBuiltin: Bool { Self.builtins.contains(self) }
+    var isImported: Bool { rawValue.hasPrefix("imp-") }
 
     var name: String {
         switch self {
         case .mid: return "变配电中级工题库"
         case .high: return "高级工题库"
         case .moni: return "变电摸底试卷"
+        default: return ImportedBankStore.name(for: self) ?? rawValue
         }
     }
 
@@ -20,11 +32,24 @@ enum BankID: String, CaseIterable, Codable {
         case .mid: return "中级工"
         case .high: return "高级工"
         case .moni: return "摸底试卷"
+        default:
+            let n = name
+            return n.count > 8 ? String(n.prefix(8)) + "…" : n
         }
     }
 
-    /// Resources/banks 下的 JSON 文件名（不含扩展名），与 rawValue 一致。
+    /// Resources/banks 下的 JSON 文件名（不含扩展名），与 rawValue 一致（仅内置）。
     var fileName: String { rawValue }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        rawValue = try c.decode(String.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
 }
 
 enum QuestionType: String, Codable {
@@ -288,7 +313,7 @@ extension ExamItem {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let rawBank = try c.decodeIfPresent(String.self, forKey: .bank) ?? BankID.mid.rawValue
-        bank = BankID(rawValue: rawBank) ?? .mid
+        bank = BankID(rawValue: rawBank)
         index = try c.decodeIfPresent(Int.self, forKey: .index) ?? 0
     }
 
@@ -336,7 +361,7 @@ extension ExamCfg {
         multi = max(0, try c.decodeIfPresent(Int.self, forKey: .multi) ?? 0)
         judge = max(0, try c.decodeIfPresent(Int.self, forKey: .judge) ?? 0)
         let rawSource = try c.decodeIfPresent(String.self, forKey: .source) ?? "mid"
-        source = ["mid", "high", "moni", "mix"].contains(rawSource) ? rawSource : "mid"
+        source = (["mid", "high", "moni", "mix"].contains(rawSource) || rawSource.hasPrefix("imp-")) ? rawSource : "mid"
         let rawDuration = try c.decodeIfPresent(Int.self, forKey: .duration) ?? 30
         duration = (0...600).contains(rawDuration) ? rawDuration : 30
     }
@@ -378,7 +403,7 @@ extension HistoryEntry {
         v = try c.decodeIfPresent(Int.self, forKey: .v) ?? 2
         finishedAt = try c.decodeIfPresent(Double.self, forKey: .finishedAt) ?? 0
         let rawSource = try c.decodeIfPresent(String.self, forKey: .source) ?? "mid"
-        source = ["mid", "high", "moni", "mix"].contains(rawSource) ? rawSource : "mid"
+        source = (["mid", "high", "moni", "mix"].contains(rawSource) || rawSource.hasPrefix("imp-")) ? rawSource : "mid"
         midCount = try c.decodeIfPresent(Int.self, forKey: .midCount) ?? 0
         highCount = try c.decodeIfPresent(Int.self, forKey: .highCount) ?? 0
         moniCount = try c.decodeIfPresent(Int.self, forKey: .moniCount) ?? 0
@@ -416,7 +441,14 @@ extension HistoryEntry {
 /// 题库 JSON 格式：数组的数组 [题干, [选项...], 答案, 类型, 解析]，
 /// 类型 s=单选（答案如 "B"）、m=多选（答案如 "ABD"）、j=判断（选项为空，答案 1=对 / 0=错）。
 enum BankStore {
-    static let banks: [Bank] = BankID.allCases.map { load($0) }
+    private(set) static var banks: [Bank] = BankID.builtins.map { load($0) } + ImportedBankStore.loadBanks()
+
+    static var allBankIDs: [BankID] { banks.map { $0.id } }
+
+    /// 导入/删除/重命名后刷新导入题库部分。
+    static func reloadImported() {
+        banks = BankID.builtins.map { bank($0) } + ImportedBankStore.loadBanks()
+    }
 
     static func bank(_ id: BankID) -> Bank {
         banks.first(where: { $0.id == id }) ?? Bank(id: id, questions: [])
@@ -455,7 +487,7 @@ enum BankStore {
         return bundle.url(forResource: id.fileName, withExtension: "json")
     }
 
-    private static func parse(row: Any, bank: BankID, index: Int) -> Question {
+    static func parse(row: Any, bank: BankID, index: Int) -> Question {
         let fields = row as? [Any] ?? []
         func field(_ i: Int) -> Any? { i < fields.count ? fields[i] : nil }
 

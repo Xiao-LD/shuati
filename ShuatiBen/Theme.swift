@@ -55,17 +55,48 @@ enum Theme {
 }
 
 extension View {
-    /// 卡片样式：内边距 16、圆角、卡片底色、细边框、轻阴影。
-    /// 调用处不要再额外加 padding，否则会双倍留白。
+    /// 卡片样式：原生液态玻璃。调用处不要再额外加 padding，否则会双倍留白。
     func cardStyle() -> some View {
         self
             .padding(16)
-            .background(Theme.cardBackground)
-            .cornerRadius(Theme.cornerRadius)
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.cornerRadius)
-                    .stroke(Theme.separator.opacity(0.5), lineWidth: 0.5)
-            )
-            .shadow(color: Color.black.opacity(0.05), radius: 8, x: 0, y: 2)
+            .glassEffect(.regular, in: .rect(cornerRadius: Theme.cornerRadius))
+    }
+}
+
+// MARK: - 原生液态玻璃（iOS 26+ glassEffect / .buttonStyle(.glass)，非自绘仿玻璃）
+
+extension Theme {
+    /// 页面氛围背景：海盐蓝光晕渐变，让玻璃卡片/按钮有可折射的底，深浅色自适应。
+    static var ambientBackground: some View {
+        ZStack {
+            Color(uiColor: .systemGroupedBackground)
+            RadialGradient(colors: [accent.opacity(0.28), .clear],
+                           center: .topLeading, startRadius: 0, endRadius: 420)
+            RadialGradient(colors: [Color.cyan.opacity(0.20), .clear],
+                           center: .bottomTrailing, startRadius: 0, endRadius: 460)
+            RadialGradient(colors: [Color.purple.opacity(0.12), .clear],
+                           center: .center, startRadius: 0, endRadius: 520)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+extension View {
+    /// 玻璃卡片（替代旧 cardStyle 的实色底）。
+    func glassCard(cornerRadius: CGFloat = Theme.cornerRadius) -> some View {
+        self
+            .padding(16)
+            .glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
+    }
+
+    /// 可点玻璃面（选项卡片等）：带 interactive 按压形变。
+    func glassInteractive(cornerRadius: CGFloat = 14, tint: Color? = nil) -> some View {
+        Group {
+            if let tint {
+                self.glassEffect(.regular.tint(tint).interactive(), in: .rect(cornerRadius: cornerRadius))
+            } else {
+                self.glassEffect(.regular.interactive(), in: .rect(cornerRadius: cornerRadius))
+            }
+        }
     }
 }
