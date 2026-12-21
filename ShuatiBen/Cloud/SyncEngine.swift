@@ -993,14 +993,14 @@ final class SyncEngine: ObservableObject {
         return fallback + "（\(String(error.localizedDescription.prefix(120)))）"
     }
 
-    static func formatTime(_ date: Date) -> String {
+    nonisolated static func formatTime(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
         return formatter.string(from: date)
     }
 
-    static func formatTime(ms: Int64) -> String {
+    nonisolated static func formatTime(ms: Int64) -> String {
         guard ms > 0 else { return "未知时间" }
         return formatTime(Date(timeIntervalSince1970: TimeInterval(ms) / 1000))
     }
