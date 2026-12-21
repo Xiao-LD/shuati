@@ -121,24 +121,24 @@ struct HomeView: View {
                 HelpView()
             } label: {
                 Image(systemName: "questionmark.circle")
-                    .font(.system(size: 22))
+                    .font(.system(size: 20))
                     .foregroundColor(Theme.textSecondary)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 32, height: 32)
             }
             .accessibilityLabel("使用说明")
             Button {
                 showSync = true
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Circle()
                         .fill(sync.statusDotColor)
-                        .frame(width: 8, height: 8)
+                        .frame(width: 7, height: 7)
                     Text("云同步")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.footnote.weight(.semibold))
                 }
                 .foregroundColor(Theme.accent)
-                .padding(.horizontal, 12)
-                .frame(height: 40)
+                .padding(.horizontal, 10)
+                .frame(height: 32)
             }
             .buttonStyle(.glass)
             .accessibilityLabel("云同步")
@@ -291,7 +291,7 @@ struct HomeView: View {
                     QuizView(bank: bank)
                 } label: {
                     Text(stats.done > 0 ? "继续刷题" : "开始刷题")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundColor(Theme.accentText)
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
@@ -302,7 +302,7 @@ struct HomeView: View {
                     WrongbookView(bank: bank)
                 } label: {
                     Text(wrongCount > 0 ? "错题本 · \(wrongCount)" : "错题本")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundColor(Theme.red)
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
@@ -331,7 +331,7 @@ struct HomeView: View {
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundColor(Theme.textSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -357,7 +357,7 @@ struct HomeView: View {
                 }
                 Spacer()
                 Image(systemName: "square.and.arrow.down")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundColor(Theme.accent)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -57,12 +57,13 @@ struct ImportView: View {
             .navigationTitle("导入题库")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .topBarLeading) {
                     Button("关闭") { dismiss() }
+                        .fixedSize()
                 }
             }
             .fileImporter(isPresented: $showPicker,
-                          allowedContentTypes: [.xlsxType, .pdf],
+                          allowedContentTypes: [.data],
                           allowsMultipleSelection: false) { result in
                 handlePick(result)
             }
@@ -197,8 +198,3 @@ struct ImportView: View {
     }
 }
 
-extension UTType {
-    static var xlsxType: UTType {
-        UTType(filenameExtension: "xlsx") ?? .data
-    }
-}
