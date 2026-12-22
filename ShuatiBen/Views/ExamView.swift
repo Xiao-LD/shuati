@@ -17,12 +17,16 @@ private func examClock(seconds: Int) -> String {
     return String(format: "%02d:%02d", s / 60, s % 60)
 }
 
-private func examDateText(ms: Double) -> String {
-    guard ms > 0 else { return "—" }
+private let examDateFormatter: DateFormatter = {
     let fmt = DateFormatter()
     fmt.locale = Locale(identifier: "zh_CN")
     fmt.dateFormat = "yyyy年M月d日 HH:mm"
-    return fmt.string(from: Date(timeIntervalSince1970: ms / 1000))
+    return fmt
+}()
+
+private func examDateText(ms: Double) -> String {
+    guard ms > 0 else { return "—" }
+    return examDateFormatter.string(from: Date(timeIntervalSince1970: ms / 1000))
 }
 
 private func examSourceLabel(_ source: String) -> String {
@@ -73,7 +77,7 @@ private func examAnswerText(_ q: Question) -> String {
 }
 
 /// 选项行（答题/回顾共用）。state: normal 未选、selected 已选、correct 正确答案、wrongPicked 错选。
-private enum ExamOptionState {
+private enum ExamOptionState: Equatable {
     case normal, selected, correct, wrongPicked
 }
 
@@ -81,6 +85,8 @@ private struct ExamOptionRow: View {
     let label: String
     let text: String
     let state: ExamOptionState
+    /// 回顾列表行数多：用纯色底替代玻璃特效，避免逐行 backdrop 渲染卡顿。
+    var lightweight: Bool = false
 
     private var borderColor: Color {
         switch state {
@@ -127,9 +133,23 @@ private struct ExamOptionRow: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .glassInteractive(cornerRadius: 14, tint: state == .normal ? nil : borderColor.opacity(0.35))
+        .modifier(ExamOptionSurface(lightweight: lightweight, tint: state == .normal ? nil : borderColor.opacity(0.35), fill: background))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(borderColor, lineWidth: state == .normal ? 1 : 1.5))
         .contentShape(RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+private struct ExamOptionSurface: ViewModifier {
+    let lightweight: Bool
+    let tint: Color?
+    let fill: Color
+
+    func body(content: Content) -> some View {
+        if lightweight {
+            content.background(RoundedRectangle(cornerRadius: 14).fill(fill))
+        } else {
+            content.glassInteractive(cornerRadius: 14, tint: tint)
+        }
     }
 }
 
@@ -202,68 +222,87 @@ private struct ExamScoreSummary: View {
     }
 }
 
-/// 逐题回顾卡片：题干、选项标绿正确答案/红✕错选、解析。
-private struct ExamReviewCard: View {
+/// 逐题回顾预计算行：题目查找、判对错、选项状态、文案都在打开时算一次存好，
+/// body 不再逐行查题库/判题；Equatable 让滚动时未变化卡片不重渲染。
+private struct ExamReviewOption: Equatable, Identifiable {
+    let id: Int
+    let label: String
+    let text: String
+    let state: ExamOptionState
+}
+
+private struct ExamReviewRow: Equatable, Identifiable {
     let position: Int
-    let item: ExamItem
-    let question: Question
-    let picks: [String]
-    let showBank: Bool
+    let typeLabel: String
+    let bankShortName: String?
+    let originalIndex: Int
+    let stem: String
+    let isJudge: Bool
+    let options: [ExamReviewOption]
+    let picksText: String
+    let answerText: String
+    let isRight: Bool
+    let isUnanswered: Bool
+    let explanation: String
 
-    private var isRight: Bool { AppStore.isRight(question, picked: picks) }
+    var id: Int { position }
+}
 
-    private func state(forKey key: String) -> ExamOptionState {
-        if question.answer.contains(key) { return .correct }
-        if picks.contains(key) { return .wrongPicked }
-        return .normal
+/// 逐题回顾卡片：题干、选项标绿正确答案/红✕错选、解析。
+/// 行数多，整卡纯色底（去玻璃特效/阴影），与题卡格子轻量化同思路。
+private struct ExamReviewCard: View, Equatable {
+    let row: ExamReviewRow
+
+    static func == (lhs: ExamReviewCard, rhs: ExamReviewCard) -> Bool {
+        lhs.row == rhs.row
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text("第 \(position) 题")
+                Text("第 \(row.position) 题")
                     .font(.subheadline.weight(.bold))
-                Text(question.type.label)
+                Text(row.typeLabel)
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(Capsule().fill(examAccent.opacity(0.12)))
                     .foregroundStyle(examAccent)
-                if showBank {
-                    Text(item.bank.shortName)
+                if let bankShortName = row.bankShortName {
+                    Text(bankShortName)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text("原题号 \(item.index + 1)")
+                Text("原题号 \(row.originalIndex + 1)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text(picks.isEmpty ? "未答" : (isRight ? "答对" : "答错"))
+                Text(row.isUnanswered ? "未答" : (row.isRight ? "答对" : "答错"))
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(picks.isEmpty ? Color.secondary : (isRight ? examGreen : examRed))
+                    .foregroundStyle(row.isUnanswered ? Color.secondary : (row.isRight ? examGreen : examRed))
             }
 
-            Text(question.stem)
+            Text(row.stem)
                 .font(.body)
 
-            if question.type == .judge {
+            if row.isJudge {
                 HStack(spacing: 10) {
-                    ExamOptionRow(label: "", text: "正确", state: state(forKey: "true"))
-                    ExamOptionRow(label: "", text: "错误", state: state(forKey: "false"))
+                    ForEach(row.options) { option in
+                        ExamOptionRow(label: option.label, text: option.text, state: option.state, lightweight: true)
+                    }
                 }
             } else {
                 VStack(spacing: 8) {
-                    ForEach(Array(question.options.enumerated()), id: \.offset) { pair in
-                        let key = examLetter(pair.offset)
-                        ExamOptionRow(label: key, text: pair.element, state: state(forKey: key))
+                    ForEach(row.options) { option in
+                        ExamOptionRow(label: option.label, text: option.text, state: option.state, lightweight: true)
                     }
                 }
             }
 
             HStack(spacing: 16) {
-                Text("你的选择：\(examPickText(question, picks))")
-                    .foregroundStyle(isRight ? examGreen : examRed)
-                Text("正确答案：\(examAnswerText(question))")
+                Text("你的选择：\(row.picksText)")
+                    .foregroundStyle(row.isRight ? examGreen : examRed)
+                Text("正确答案：\(row.answerText)")
                     .foregroundStyle(examGreen)
             }
             .font(.subheadline.weight(.semibold))
@@ -271,16 +310,16 @@ private struct ExamReviewCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("解析")
                     .font(.subheadline.weight(.bold))
-                Text(question.explanation.isEmpty ? "暂无解析" : question.explanation)
+                Text(row.explanation.isEmpty ? "暂无解析" : row.explanation)
                     .font(.subheadline)
-                    .foregroundStyle(question.explanation.isEmpty ? .secondary : .primary)
+                    .foregroundStyle(row.explanation.isEmpty ? .secondary : .primary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
-            .glassEffect(.regular, in: .rect(cornerRadius: 12))
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
         }
         .padding(16)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .background(RoundedRectangle(cornerRadius: 18).fill(Theme.cardBackground))
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.primary.opacity(0.08)))
     }
 }
@@ -290,50 +329,107 @@ private func examLetter(_ offset: Int) -> String {
     return offset < letters.count ? String(letters[offset]) : "\(offset + 1)"
 }
 
-/// 逐题回顾列表（成绩页与历史详情共用），可只看错题。
-private struct ExamReviewSection: View {
+/// 逐题回顾滚动页（成绩页与历史详情共用），可只看错题。
+/// 关键：回顾卡片必须是 LazyVStack 的直接子视图才真懒加载——旧版把全部卡片
+/// 包在普通 VStack 里嵌进 LazyVStack，点开瞬间全量构建（每卡多层玻璃），故卡顿。
+/// 这里把页头（成绩摘要等）作为 header 传入，同一条 LazyVStack 内直接 ForEach 卡片。
+private struct ExamReviewScrollView<Header: View>: View {
     let entry: HistoryEntry
+    @ViewBuilder let header: () -> Header
+
     @State private var wrongOnly = false
+    @State private var allRows: [ExamReviewRow] = []
+    @State private var wrongRows: [ExamReviewRow] = []
+    @State private var loaded = false
 
-    private var mixed: Bool {
-        Set(entry.items.map { $0.bank }).count > 1
-    }
-
-    private var visible: [(position: Int, item: ExamItem, question: Question, picks: [String])] {
-        entry.items.enumerated().compactMap { pair in
-            guard let q = BankStore.question(bank: pair.element.bank, index: pair.element.index) else { return nil }
-            let picks = entry.answers[pair.element.key] ?? []
-            if wrongOnly && AppStore.isRight(q, picked: picks) { return nil }
-            return (pair.offset + 1, pair.element, q, picks)
-        }
-    }
+    private var visible: [ExamReviewRow] { wrongOnly ? wrongRows : allRows }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("逐题回顾")
-                    .font(.headline)
-                Spacer()
-                Picker("回顾范围", selection: $wrongOnly) {
-                    Text("全部").tag(false)
-                    Text("只看错题").tag(true)
+        ScrollView {
+            LazyVStack(spacing: 16) {
+                header()
+
+                HStack {
+                    Text("逐题回顾")
+                        .font(.headline)
+                    Spacer()
+                    Picker("回顾范围", selection: $wrongOnly) {
+                        Text("全部").tag(false)
+                        Text("只看错题").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 170)
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 170)
-            }
-            if visible.isEmpty {
-                Text(wrongOnly ? "全部答对，没有错题" : "没有可回顾的题目")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
-            } else {
-                ForEach(visible, id: \.position) { row in
-                    ExamReviewCard(position: row.position, item: row.item, question: row.question,
-                                   picks: row.picks, showBank: mixed)
+
+                if !loaded {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
+                } else if visible.isEmpty {
+                    Text(wrongOnly ? "全部答对，没有错题" : "没有可回顾的题目")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
+                } else {
+                    ForEach(visible) { row in
+                        ExamReviewCard(row: row)
+                            .equatable()
+                    }
                 }
             }
+            .padding(16)
         }
+        .task {
+            guard !loaded else { return }
+            let made = Self.makeRows(entry: entry)
+            allRows = made.all
+            wrongRows = made.wrong
+            loaded = true
+        }
+    }
+
+    /// 打开时单遍预计算全部行与错题行，之后切换范围只是换数组引用。
+    private static func makeRows(entry: HistoryEntry) -> (all: [ExamReviewRow], wrong: [ExamReviewRow]) {
+        let mixed = Set(entry.items.map { $0.bank }).count > 1
+        var all: [ExamReviewRow] = []
+        all.reserveCapacity(entry.items.count)
+        for (offset, item) in entry.items.enumerated() {
+            guard let q = BankStore.question(bank: item.bank, index: item.index) else { continue }
+            let picks = entry.answers[item.key] ?? []
+            func state(forKey key: String) -> ExamOptionState {
+                if q.answer.contains(key) { return .correct }
+                if picks.contains(key) { return .wrongPicked }
+                return .normal
+            }
+            let options: [ExamReviewOption]
+            if q.type == .judge {
+                options = [
+                    ExamReviewOption(id: 0, label: "", text: "正确", state: state(forKey: "true")),
+                    ExamReviewOption(id: 1, label: "", text: "错误", state: state(forKey: "false"))
+                ]
+            } else {
+                options = q.options.enumerated().map { pair in
+                    let key = examLetter(pair.offset)
+                    return ExamReviewOption(id: pair.offset, label: key, text: pair.element, state: state(forKey: key))
+                }
+            }
+            all.append(ExamReviewRow(
+                position: offset + 1,
+                typeLabel: q.type.label,
+                bankShortName: mixed ? item.bank.shortName : nil,
+                originalIndex: item.index,
+                stem: q.stem,
+                isJudge: q.type == .judge,
+                options: options,
+                picksText: examPickText(q, picks),
+                answerText: examAnswerText(q),
+                isRight: AppStore.isRight(q, picked: picks),
+                isUnanswered: picks.isEmpty,
+                explanation: q.explanation
+            ))
+        }
+        return (all, all.filter { !$0.isRight })
     }
 }
 
@@ -422,12 +518,8 @@ private struct ExamHistoryDetailView: View {
     let entry: HistoryEntry
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 16) {
-                ExamScoreSummary(entry: entry)
-                ExamReviewSection(entry: entry)
-            }
-            .padding(16)
+        ExamReviewScrollView(entry: entry) {
+            ExamScoreSummary(entry: entry)
         }
         .navigationTitle("考试详情")
         .navigationBarTitleDisplayMode(.inline)
@@ -1161,37 +1253,32 @@ struct ExamView: View {
     @ViewBuilder
     private var resultView: some View {
         if let entry = resultEntry {
-            ScrollView {
-                LazyVStack(spacing: 16) {
-                    ExamScoreSummary(entry: entry)
+            ExamReviewScrollView(entry: entry) {
+                ExamScoreSummary(entry: entry)
 
-                    HStack(spacing: 10) {
-                        Button {
-                            phase = .setup
-                            updateLimits()
-                        } label: {
-                            Text("再考一次")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                        }
-                        .buttonStyle(.glass)
-                        Button {
-                            phase = .setup
-                            dismiss()
-                        } label: {
-                            Text("返回首页")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                        }
-                        .buttonStyle(.glassProminent)
-                        .tint(examAccent)
+                HStack(spacing: 10) {
+                    Button {
+                        phase = .setup
+                        updateLimits()
+                    } label: {
+                        Text("再考一次")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
                     }
-
-                    ExamReviewSection(entry: entry)
+                    .buttonStyle(.glass)
+                    Button {
+                        phase = .setup
+                        dismiss()
+                    } label: {
+                        Text("返回首页")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(examAccent)
                 }
-                .padding(16)
             }
         } else {
             VStack(spacing: 12) {
