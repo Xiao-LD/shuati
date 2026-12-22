@@ -13,7 +13,7 @@ struct ShuatiBenApp: App {
 
     var body: some Scene {
         WindowGroup {
-            HomeView()
+            RootView()
                 .environmentObject(store)
                 .environmentObject(sync)
                 .tint(Theme.accent)
