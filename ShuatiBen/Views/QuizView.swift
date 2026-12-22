@@ -558,124 +558,20 @@ struct QuizView: View {
 
     // MARK: - 题卡
 
+    /// 题卡独立成子视图：打开时只构建一次轻量快照（见 TicketSheetView），
+    /// 不随 QuizView body 刷新反复 filter 全题库。
     private var ticketSheet: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    ticketLegend
-                    ForEach([QuestionType.single, .multi, .judge], id: \.self) { type in
-                        ticketSection(type)
-                    }
-                }
-                .padding(16)
-            }
-            .background(Theme.ambientBackground)
-            .navigationTitle("题卡 · \(bank.shortName)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("关闭") { showTicket = false }
-                }
-            }
-        }
-    }
-
-    private var ticketLegend: some View {
-        HStack(spacing: 14) {
-            legendItem(color: Theme.textSecondary.opacity(0.35), text: "未答")
-            legendItem(color: Theme.green, text: "答对")
-            legendItem(color: Theme.red, text: "答错")
-            legendItem(color: Theme.orange, text: "跳过")
-            HStack(spacing: 4) {
-                Image(systemName: "star.fill")
-                    .font(.caption2)
-                    .foregroundColor(Theme.orange)
-                Text("收藏")
-                    .font(.caption)
-                    .foregroundColor(Theme.textSecondary)
-            }
-            Spacer()
-        }
-    }
-
-    private func legendItem(color: Color, text: String) -> some View {
-        HStack(spacing: 4) {
-            RoundedRectangle(cornerRadius: 3)
-                .fill(color.opacity(0.25))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 3)
-                        .stroke(color, lineWidth: 1)
-                )
-                .frame(width: 14, height: 14)
-            Text(text)
-                .font(.caption)
-                .foregroundColor(Theme.textSecondary)
-        }
-    }
-
-    private func ticketSection(_ type: QuestionType) -> some View {
-        let items = BankStore.bank(bank).questions.filter { $0.type == type }
-        let done = items.filter { progress.records[String($0.index)] != nil }.count
-        let right = items.filter { progress.records[String($0.index)]?.result == "right" }.count
-        return Group {
-            if !items.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("\(type.label) · \(items.count) 题" + (done > 0 ? " · 已答 \(done) · 正确 \(right)" : ""))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(Theme.textPrimary)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 46), spacing: 8)], spacing: 8) {
-                        ForEach(items) { item in
-                            ticketCell(item)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func ticketCell(_ item: Question) -> some View {
-        let result = progress.records[String(item.index)]?.result
-        let isCurrent = item.index == currentIndex
-        let starred = progress.saved.contains(item.index)
-        let (bg, fg): (Color, Color) = {
-            if isCurrent { return (Theme.accent, .white) }
-            switch result {
-            case "right": return (Theme.greenSoft, Theme.green)
-            case "wrong": return (Theme.redSoft, Theme.red)
-            case "skipped": return (Theme.orangeSoft, Theme.orange)
-            default: return (Theme.cardBackground, Theme.textSecondary)
-            }
-        }()
-        return Button {
+        TicketSheetView(bank: bank, progress: progress, currentIndex: currentIndex) { index in
             cancelAuto()
-            slideDirection = (currentIndex.map { item.index >= $0 } ?? true) ? 1 : -1
+            slideDirection = (currentIndex.map { index >= $0 } ?? true) ? 1 : -1
             withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
-                store.jump(bank: bank, toQuestion: item.index)
+                store.jump(bank: bank, toQuestion: index)
             }
             showTicket = false
             enterQuestion()
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                Text("\(item.index + 1)")
-                    .font(.caption.weight(isCurrent ? .bold : .regular))
-                    .foregroundColor(fg)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 40)
-                    .glassInteractive(cornerRadius: 10, tint: bg.opacity(0.55))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10)
-                            .stroke(isCurrent ? Theme.accent : Theme.separator.opacity(0.5),
-                                    lineWidth: isCurrent ? 2 : 0.5)
-                    )
-                if starred {
-                    Image(systemName: "star.fill")
-                        .font(.system(size: 9))
-                        .foregroundColor(Theme.orange)
-                        .padding(3)
-                }
-            }
+        } onClose: {
+            showTicket = false
         }
-        .buttonStyle(.plain)
     }
 
     // MARK: - 动作
@@ -844,5 +740,206 @@ private struct InteractivePopDisabler: UIViewRepresentable {
             }
             saved = []
         }
+    }
+}
+
+// MARK: - 题卡 Sheet（性能优化）
+
+/// 打开卡顿根源（中级工 2027 格）：
+/// 1. 旧版 LazyVGrid 嵌在普通 VStack 里，懒加载失效，打开瞬间全量构建 2027 格；
+/// 2. 每格带 glassInteractive 玻璃特效，逐格 backdrop 渲染极贵；
+/// 3. 分区 filter / 已答统计在 body 里反复算，每格 saved.contains 数组线性查找。
+/// 现改为：单层 LazyVGrid（Section 分组）真懒加载 + 打开时单遍预计算快照
+/// （收藏转 Set、状态枚举化）+ 格子纯色填充无玻璃无阴影 + Equatable 格子。
+private struct TicketSheetView: View {
+    let bank: BankID
+    let progress: Progress
+    let currentIndex: Int?
+    let onSelect: (Int) -> Void
+    let onClose: () -> Void
+
+    /// 快照只算一次存 State，body 刷新（滚动等）不再重算。
+    @State private var sections: [TicketSectionData] = []
+
+    private static let columns = [GridItem(.adaptive(minimum: 46), spacing: 8)]
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                legend
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                ScrollView {
+                    LazyVGrid(columns: Self.columns, spacing: 8) {
+                        ForEach(sections) { section in
+                            Section {
+                                ForEach(section.cells) { cell in
+                                    TicketCellView(cell: cell) { onSelect(cell.index) }
+                                        .equatable()
+                                }
+                            } header: {
+                                Text(section.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundColor(Theme.textPrimary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.top, 10)
+                                    .padding(.bottom, 2)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
+                }
+            }
+            .background(Theme.ambientBackground)
+            .navigationTitle("题卡 · \(bank.shortName)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("关闭") { onClose() }
+                }
+            }
+            .task {
+                // 等 sheet 弹出动画先跑，快照构建不抢首帧。
+                if sections.isEmpty {
+                    sections = Self.buildSections(bank: bank, progress: progress,
+                                                  currentIndex: currentIndex)
+                }
+            }
+        }
+    }
+
+    /// 单遍扫描全题库建快照：分区、已答/正确统计、每格状态一次算完。
+    private static func buildSections(bank: BankID, progress: Progress,
+                                      currentIndex: Int?) -> [TicketSectionData] {
+        let savedSet = Set(progress.saved)
+        var cellsByType: [QuestionType: [TicketCellData]] = [:]
+        var doneByType: [QuestionType: Int] = [:]
+        var rightByType: [QuestionType: Int] = [:]
+        for question in BankStore.bank(bank).questions {
+            let result = progress.records[String(question.index)]?.result
+            if result != nil {
+                doneByType[question.type, default: 0] += 1
+                if result == "right" { rightByType[question.type, default: 0] += 1 }
+            }
+            let state: TicketCellData.State
+            if question.index == currentIndex {
+                state = .current
+            } else {
+                switch result {
+                case "right": state = .right
+                case "wrong": state = .wrong
+                case "skipped": state = .skipped
+                default: state = .unanswered
+                }
+            }
+            cellsByType[question.type, default: []].append(
+                TicketCellData(index: question.index, state: state,
+                               starred: savedSet.contains(question.index)))
+        }
+        return [QuestionType.single, .multi, .judge].compactMap { type in
+            guard let cells = cellsByType[type], !cells.isEmpty else { return nil }
+            let done = doneByType[type] ?? 0
+            let title = "\(type.label) · \(cells.count) 题"
+                + (done > 0 ? " · 已答 \(done) · 正确 \(rightByType[type] ?? 0)" : "")
+            return TicketSectionData(id: type.rawValue, title: title, cells: cells)
+        }
+    }
+
+    private var legend: some View {
+        HStack(spacing: 14) {
+            legendItem(color: Theme.textSecondary.opacity(0.35), text: "未答")
+            legendItem(color: Theme.green, text: "答对")
+            legendItem(color: Theme.red, text: "答错")
+            legendItem(color: Theme.orange, text: "跳过")
+            HStack(spacing: 4) {
+                Image(systemName: "star.fill")
+                    .font(.caption2)
+                    .foregroundColor(Theme.orange)
+                Text("收藏")
+                    .font(.caption)
+                    .foregroundColor(Theme.textSecondary)
+            }
+            Spacer()
+        }
+    }
+
+    private func legendItem(color: Color, text: String) -> some View {
+        HStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 3)
+                .fill(color.opacity(0.25))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 3)
+                        .stroke(color, lineWidth: 1)
+                )
+                .frame(width: 14, height: 14)
+            Text(text)
+                .font(.caption)
+                .foregroundColor(Theme.textSecondary)
+        }
+    }
+}
+
+private struct TicketSectionData: Identifiable {
+    let id: String
+    let title: String
+    let cells: [TicketCellData]
+}
+
+private struct TicketCellData: Identifiable, Equatable {
+    enum State: Equatable {
+        case unanswered, right, wrong, skipped, current
+    }
+    let index: Int
+    let state: State
+    let starred: Bool
+    var id: Int { index }
+}
+
+/// 轻量格子：纯色填充 + 描边，无玻璃特效/阴影；Equatable 使滚动时
+/// 未变化格子不重渲染（闭包不参与比较）。
+private struct TicketCellView: View, Equatable {
+    let cell: TicketCellData
+    let action: () -> Void
+
+    static func == (lhs: TicketCellView, rhs: TicketCellView) -> Bool {
+        lhs.cell == rhs.cell
+    }
+
+    var body: some View {
+        let (bg, fg): (Color, Color) = {
+            switch cell.state {
+            case .current: return (Theme.accent, .white)
+            case .right: return (Theme.greenSoft, Theme.green)
+            case .wrong: return (Theme.redSoft, Theme.red)
+            case .skipped: return (Theme.orangeSoft, Theme.orange)
+            case .unanswered: return (Theme.cardBackground, Theme.textSecondary)
+            }
+        }()
+        Button(action: action) {
+            ZStack(alignment: .topTrailing) {
+                Text("\(cell.index + 1)")
+                    .font(.caption.weight(cell.state == .current ? .bold : .regular))
+                    .foregroundColor(fg)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .background(bg)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(cell.state == .current ? Theme.accent
+                                    : Theme.separator.opacity(0.5),
+                                    lineWidth: cell.state == .current ? 2 : 0.5)
+                    )
+                if cell.starred {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 9))
+                        .foregroundColor(Theme.orange)
+                        .padding(3)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
