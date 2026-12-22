@@ -33,14 +33,13 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 12) {
                     header
                     searchField
                     if trimmedQuery.isEmpty {
                         ForEach(store.allBankIDs, id: \.self) { bank in
                             bankCard(bank)
                         }
-                        examCard
                         importCard
                     } else {
                         searchSection
@@ -222,7 +221,7 @@ struct HomeView: View {
         let accuracy = answered > 0 ? Int((Double(stats.right) / Double(answered) * 100).rounded()) : nil
         let fraction = total > 0 ? min(1.0, Double(stats.done) / Double(total)) : 0
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
                 Text(bank.name)
                     .font(.headline)
@@ -294,7 +293,7 @@ struct HomeView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(Theme.accentText)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 36)
+                        .frame(height: 34)
                 }
                 .buttonStyle(.glass)
                 .tint(Theme.accent)
@@ -305,39 +304,13 @@ struct HomeView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(Theme.red)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 36)
+                        .frame(height: 34)
                 }
                 .buttonStyle(.glass)
                 .tint(Theme.red)
             }
         }
         .cardStyle()
-    }
-
-    // MARK: - 模拟考试入口
-
-    private var examCard: some View {
-        NavigationLink {
-            ExamView()
-        } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("模拟考试")
-                        .font(.headline)
-                        .foregroundColor(Theme.textPrimary)
-                    Text(examSubtitle)
-                        .font(.subheadline)
-                        .foregroundColor(Theme.textSecondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundColor(Theme.textSecondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .cardStyle()
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - 导入题库入口（模拟考试下面）
@@ -364,16 +337,6 @@ struct HomeView: View {
             .cardStyle()
         }
         .buttonStyle(.plain)
-    }
-
-    private var examSubtitle: String {
-        if store.exam != nil {
-            return "有一场考试进行中，点进去接着考"
-        }
-        if !store.history.isEmpty {
-            return "按题型抽题 · 已考 \(store.history.count) 场，历史在里面看"
-        }
-        return "按题型抽题，交卷看得分与回顾"
     }
 
     private var footer: some View {

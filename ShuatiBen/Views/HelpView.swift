@@ -54,6 +54,7 @@ struct HelpView: View {
         .background(Theme.ambientBackground)
         .navigationTitle("使用说明")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
     }
 
     private func section(title: String, lines: [String]) -> some View {

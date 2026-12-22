@@ -325,6 +325,7 @@ struct WrongbookView: View {
         }
         .navigationTitle("错题本 · \(bank.shortName)")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .onAppear { refreshCSV() }
         .onChange(of: entriesSignature) { _, _ in refreshCSV() }
         .alert("清空错题本", isPresented: $showClearConfirm) {
