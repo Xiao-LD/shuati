@@ -1,0 +1,1459 @@
+=== HomeQuiz.kt 438-934 ===
+@Composable
+fun QuizScreen(
+    core: AppCore,
+    bank: BankId,
+    onBack: () -> Unit,
+) {
+    val p = LocalPalette.current
+    core.version
+    val progress = core.progress(bank)
+    val settings = core.settings
+    var showCard by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(settings.uiOpen) }
+    var confirmRestart by remember { mutableStateOf(false) }
+    var multiPicks by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var dragStartX by remember { mutableFloatStateOf(0f) }
+    val slideOffset = remember { Animatable(0f) }
+    val fadeAlpha = remember { Animatable(1f) }
+    var prevAt by remember { mutableStateOf(progress.at) }
+    LaunchedEffect(progress.at) {
+        if (progress.at != prevAt) {
+            val dir = if (progress.at > prevAt) 1f else -1f
+            prevAt = progress.at
+            slideOffset.snapTo(dir * 90f)
+            fadeAlpha.snapTo(0.35f)
+            launch { slideOffset.animateTo(0f, tween(300)) }
+            launch { fadeAlpha.animateTo(1f, tween(300)) }
+        }
+    }
+    var dragY by remember { mutableFloatStateOf(0f) }
+
+    val currentIndex = progress.list.getOrNull(progress.at)
+    val question = currentIndex?.let { BankStore.question(bank, it) }
+    val record = currentIndex?.let { progress.records[it] }
+    val answered = record != null && record.result != "skipped"
+
+    // 选项打乱：每进入一题现生成
+    val displayOptions = remember(currentIndex, settings.shuffle) {
+        val q = question ?: return@remember emptyList<Pair<String, String>>()
+        val opts = q.displayOptions
+        if (settings.shuffle && q.type != QType.JUDGE && opts.size >= 2) opts.shuffled() else opts
+    }
+    LaunchedEffect(currentIndex) { multiPicks = emptySet() }
+
+    Column(Modifier.fillMaxSize()) {
+        TopBar(
+            title = bank.shortName,
+            subtitle = if (progress.list.isNotEmpty())
+                "第 ${progress.at + 1} / ${progress.list.size} 题" else "暂无题目",
+            onBack = onBack,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    Modifier.size(44.dp).webCard(corner = 14.dp, elevation = 0.dp)
+                        .pressClickable { showSettings = !showSettings },
+                    contentAlignment = Alignment.Center,
+                ) { Text("⚙", color = p.ink, fontSize = 16.sp) }
+                Box(
+                    Modifier.size(44.dp).webCard(corner = 14.dp, elevation = 0.dp)
+                        .pressClickable { showCard = true },
+                    contentAlignment = Alignment.Center,
+                ) { Text("▦", color = p.ink, fontSize = 16.sp) }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showSettings,
+            enter = expandVertically(tween(260)) + fadeIn(tween(260)),
+            exit = shrinkVertically(tween(220)) + fadeOut(tween(180)),
+        ) {
+            Column {
+            WebCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("模式", color = p.muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "order" to "顺序", "random" to "随机",
+                            "wrong" to "只看错题", "saved" to "只看收藏",
+                        ).forEach { (mode, label) ->
+                            Chip(label, progress.mode == mode) { core.setMode(bank, mode) }
+                        }
+                    }
+                    Text("题型", color = p.muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "all" to "全部", "single" to "单选",
+                            "multi" to "多选", "judge" to "判断",
+                        ).forEach { (type, label) ->
+                            Chip(label, progress.type == type) { core.setType(bank, type) }
+                        }
+                    }
+                    SettingSwitch("选项打乱", settings.shuffle) {
+                        core.settings = settings.copy(shuffle = it)
+                    }
+                    SettingSwitch("答对自动下一题", settings.autoNext) {
+                        core.settings = settings.copy(autoNext = it)
+                    }
+                    SettingSwitch("背题模式", settings.recite) {
+                        core.settings = settings.copy(recite = it)
+                    }
+                    WebButton("重新刷题", Modifier.fillMaxWidth()) { confirmRestart = true }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            }
+        }
+
+        if (question == null || currentIndex == null) {
+            Column(
+                Modifier.fillMaxSize().padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text("这里还没有题目", color = p.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Text("当前模式/题型下队列为空", color = p.muted, fontSize = 13.sp)
+                Spacer(Modifier.height(16.dp))
+                WebButton("回到顺序模式", primary = true) {
+                    core.setMode(bank, "order")
+                    core.setType(bank, "all")
+                }
+            }
+            return@Column
+        }
+
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState())
+                .graphicsLayer {
+                    translationX = slideOffset.value
+                    alpha = fadeAlpha.value
+                }
+                .padding(horizontal = 16.dp)
+                .pointerInput(currentIndex) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            dragX = 0f; dragY = 0f; dragStartX = offset.x
+                        },
+                        onHorizontalDrag = { change, amount ->
+                            dragX += amount
+                            dragY += change.position.y - change.previousPosition.y
+                        },
+                        onDragEnd = {
+                            // 边缘 64dp 内起始的滑动交给系统返回手势，不切题
+                            val edge = 64.dp.toPx()
+                            val fromEdge = dragStartX < edge || dragStartX > size.width - edge
+                            if (!fromEdge && abs(dragX) >= 60 &&
+                                abs(dragX) > abs(dragY) * 1.5f
+                            ) {
+                                core.go(bank, if (dragX < 0) 1 else -1)
+                            }
+                        },
+                    )
+                },
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            WebCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.clip(RoundedCornerShape(8.dp)).background(p.accentSoft)
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        ) {
+                            Text(question.type.label, color = p.accent, fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text("第 ${currentIndex + 1} 题", color = p.muted, fontSize = 12.sp)
+                        Spacer(Modifier.weight(1f))
+                        val saved = currentIndex in progress.saved
+                        Text(
+                            if (saved) "★" else "☆",
+                            color = if (saved) Color(0xFFF5A623) else p.muted,
+                            fontSize = 22.sp,
+                            modifier = Modifier.pressClickable {
+                                core.toggleSaved(bank, currentIndex)
+                            }.padding(4.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(question.stem, color = p.ink, fontSize = 17.sp, lineHeight = 26.sp)
+                }
+            }
+
+            displayOptions.forEachIndexed { displayPos, (key, text) ->
+                val displayLetter = if (question.type == QType.JUDGE) "" else ('A' + displayPos).toString()
+                val isAnswer = key in question.answer
+                val isPicked = when {
+                    answered -> key in (record?.picked ?: emptyList())
+                    question.type == QType.MULTI -> key in multiPicks
+                    else -> false
+                }
+                val showResult = answered || settings.recite
+                // 网页版选项：整卡变色（.option.picked/.right/.wrong），内部不叠底色块
+                val tint = when {
+                    showResult && isAnswer -> p.greenSoft
+                    showResult && isPicked && !isAnswer -> p.redSoft
+                    isPicked -> p.accentSoft
+                    // 未选也必须有明确卡片底，不能靠 tint=null 的默认路径
+                    else -> p.card
+                }
+                val borderColor = when {
+                    showResult && isAnswer -> p.green
+                    showResult && isPicked && !isAnswer -> p.red
+                    isPicked -> p.accent
+                    // 未选选项：纯白卡 + ink 深色描边（无阴影，v5.3 阴影在两仪里异常放大）。muted 描边在浅色底上
+                    // 仍不可见（Xiao 截图 A/C 整卡消失），必须肉眼明确的卡片感
+                    else -> p.ink.copy(alpha = if (p.dark) 0.45f else 0.35f)
+                }
+                WebCard(
+                    Modifier.fillMaxWidth(),
+                    corner = 16,
+                    bg = tint,
+                    elevation = 0,
+                    borderWidth = 1.5f,
+                    borderColor = borderColor,
+                    onClick = if (answered || settings.recite) null else {
+                        {
+                            if (question.type == QType.MULTI) {
+                                multiPicks = if (key in multiPicks) multiPicks - key
+                                else multiPicks + key
+                            } else {
+                                val correct = core.answer(bank, currentIndex, listOf(key))
+                                if (correct == true && settings.autoNext &&
+                                    progress.at < progress.list.size - 1
+                                ) {
+                                    // 延时自动下一题由 LaunchedEffect 处理
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    // 顶部对齐：多行选项时字母圆圈/✓✕ 与第一行文字对齐，不再垂直居中错位；
+                    // 文字加 4dp 上边距后，单行时文字中心与 30dp 圆圈中心重合，看起来仍居中
+                    Row(
+                        Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        if (displayLetter.isEmpty()) {
+                            // 判断题无字母圆圈，留出同宽缩进，文字左边缘与选择题一致
+                            Spacer(Modifier.width(42.dp))
+                        }
+                        if (displayLetter.isNotEmpty()) {
+                            val letterPlain = !(showResult && (isAnswer || isPicked)) && !isPicked
+                            val letterBg = when {
+                                showResult && isAnswer -> p.green
+                                showResult && isPicked && !isAnswer -> p.red
+                                isPicked -> p.accent
+                                // 未选圆圈不用页面底色 p.bg（会和页面融为一体、像没底色），
+                                // 用 accentSoft 与卡片底合成的淡主题色，五主题深浅都看得清
+                                else -> p.accentSoft.compositeOver(p.card)
+                            }
+                            Box(
+                                Modifier.size(30.dp).clip(CircleShape)
+                                    .background(letterBg)
+                                    .border(
+                                        1.dp,
+                                        if (letterPlain) p.accent.copy(alpha = 0.6f) else letterBg,
+                                        CircleShape,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    displayLetter,
+                                    color = if (letterPlain) p.accent else Color.White,
+                                    fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                        }
+                        Text(text, color = p.ink, fontSize = 15.sp, lineHeight = 22.sp,
+                            fontWeight = if (showResult && isAnswer) FontWeight.SemiBold
+                            else FontWeight.Normal,
+                            modifier = Modifier.weight(1f).padding(top = 4.dp))
+                        if (showResult && isAnswer) {
+                            Text("✓", color = p.green, fontSize = 18.sp, lineHeight = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 8.dp, top = 4.dp))
+                        } else if (showResult && isPicked) {
+                            Text("✕", color = p.red, fontSize = 18.sp, lineHeight = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 8.dp, top = 4.dp))
+                        }
+                    }
+                }
+            }
+
+            if (question.type == QType.MULTI && !answered && !settings.recite) {
+                WebButton(
+                    "确认答案", Modifier.fillMaxWidth(), primary = true,
+                    enabled = multiPicks.isNotEmpty(),
+                ) {
+                    core.answer(bank, currentIndex, multiPicks.sorted())
+                }
+            }
+
+            if (answered || settings.recite) {
+                WebCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        val correct = record?.result == "right"
+                        Text(
+                            when {
+                                settings.recite && !answered -> "正确答案：${answerText(question, question.answer)}"
+                                correct -> "回答正确 ✓"
+                                else -> "回答错误 ✕ · 正确答案：${answerText(question, question.answer)}"
+                            },
+                            color = if (correct || settings.recite) p.green else p.red,
+                            fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        )
+                        if (question.explanation.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(question.explanation, color = p.muted, fontSize = 14.sp,
+                                lineHeight = 21.sp)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        // 答对自动下一题
+        LaunchedEffect(record?.result, currentIndex) {
+            if (record?.result == "right" && settings.autoNext && !settings.recite &&
+                progress.at < progress.list.size - 1
+            ) {
+                delay(800)
+                val now = core.progress(bank)
+                if (now.list.getOrNull(now.at) == currentIndex) core.go(bank, 1)
+            }
+        }
+
+        Row(
+            Modifier.fillMaxWidth().navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            WebButton("← 上一题", Modifier.weight(1f),
+                enabled = progress.at > 0) { core.go(bank, -1) }
+            WebButton("下一题 →", Modifier.weight(1f), primary = true,
+                enabled = progress.at < progress.list.size - 1) { core.go(bank, 1) }
+        }
+    }
+
+    if (showCard) {
+        QuestionCardDialog(core, bank, currentIndex) { target ->
+            showCard = false
+            if (target != null) core.jumpTo(bank, target)
+        }
+    }
+    if (confirmRestart) {
+        ConfirmDialog(
+            title = "重新刷题？",
+            body = "将清空本库作答记录和正确率，收藏和错题本保留。",
+            confirmText = "清空重刷",
+            onConfirm = {
+                confirmRestart = false
+                core.restart(bank)
+            },
+            onDismiss = { confirmRestart = false },
+        )
+    }
+}
+
+@Composable
+fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val p = LocalPalette.current
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = p.ink, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/** 题卡格子预计算状态：打开时一次算好，滚动重组不再查记录/收藏。 */
+private data class CardCell(val index: Int, val result: String?, val saved: Boolean)
+
+private data class CardSection(
+    val title: String,
+    val cells: List<CardCell>,
+)
+
+@Composable
+fun QuestionCardDialog(
+    core: AppCore,
+    bank: BankId,
+    currentIndex: Int?,
+    onClose: (Int?) -> Unit,
+) {
+    val p = LocalPalette.current
+    // 预计算：分区、统计、每格状态、收藏 Set，全部 remember 一次
+    val sections = remember(bank, core.version) {
+        val progress = core.progress(bank)
+        val savedSet = progress.saved.toHashSet()
+        val byType = BankStore.questions(bank).groupBy { it.type }
+        QType.entries.mapNotNull { type ->
+            val group = byType[type].orEmpty()
+            if (group.isEmpty()) return@mapNotNull null
+            var done = 0
+            var right = 0
+            val cells = group.map { q ->
+                val rec = progress.records[q.index]
+                if (rec != null) {
+                    done++
+                    if (rec.result == "right") right++
+                }
+                CardCell(q.index, rec?.result, q.index in savedSet)
+            }
+            CardSection(
+                "${type.label} ${group.size} 题" +
+                    if (done > 0) " · 已答 $done · 正确 $right" else "",
+                cells,
+            )
+        }
+    }
+    val total = remember(sections) { sections.sumOf { it.cells.size } }
+    val answered = remember(sections) { sections.sumOf { sec -> sec.cells.count { it.result != null } } }
+    androidx.compose.ui.window.Dialog(onDismissRequest = { onClose(null) }) {
+        WebCard(Modifier.fillMaxWidth().height(560.dp)) {
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("题卡", color = p.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "${bank.name} · 共 $total 题 · 已答 $answered 题",
+                            color = p.muted, fontSize = 12.sp,
+                        )
+                    }
+                    Text("✕", color = p.muted, fontSize = 18.sp,
+                        modifier = Modifier.pressClickable { onClose(null) }.padding(6.dp))
+                }
+                Spacer(Modifier.height(10.dp))
+                // 单层 LazyVerticalGrid 真懒加载：分组标题 span 整行，只组合可见格
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(6),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (section in sections) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "h-${section.title}") {
+                            Text(
+                                section.title,
+                                color = p.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
+                        items(section.cells, key = { it.index }) { cell ->
+                            val isCurrent = cell.index == currentIndex
+                            // 网页版 .ticket-num：未答 card/line，答对 green-soft，答错 red-soft，当前 accent 描边
+                            val bg = when {
+                                cell.result == "right" -> p.greenSoft
+                                cell.result == "wrong" -> p.redSoft
+                                cell.result == "skipped" -> p.accentSoft
+                                else -> p.card
+                            }
+                            val cellBorder = when {
+                                isCurrent -> p.accent
+                                cell.result == "right" -> p.green
+                                cell.result == "wrong" -> p.red
+                                cell.result == "skipped" -> p.accent
+                                else -> p.line
+                            }
+                            Box(
+                                Modifier.size(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(bg)
+                                    .border(
+                                        if (isCurrent) 2.dp else 1.dp,
+                                        cellBorder,
+                                        RoundedCornerShape(10.dp),
+                                    )
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) { onClose(cell.index) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        "${cell.index + 1}",
+                                        color = when {
+                                            cell.result == "right" -> p.green
+                                            cell.result == "wrong" -> p.red
+                                            cell.result == "skipped" -> p.accent
+                                            else -> p.muted
+                                        },
+                                        fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                    )
+                                    if (cell.saved) {
+                                        Text("★", color = Color(0xFFF5A623), fontSize = 8.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+=== Components.kt ===
+package com.dashuyu.shuati.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/**
+ * 网页版卡片：--card 纯色底 + 1px --line 描边 + 轻阴影，圆角 20（网页版 .bank-card）。
+ * bg/borderColor 供选项答对/答错/选中态整卡变色，内部不再叠异色底块。
+ */
+@Composable
+fun WebCard(
+    modifier: Modifier = Modifier,
+    corner: Int = 20,
+    bg: Color? = null,
+    borderColor: Color? = null,
+    elevation: Int = 0,
+    borderWidth: Float = 1f,
+    onClick: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    var m = modifier.webCard(
+        corner = corner.dp, tint = bg, borderColor = borderColor,
+        elevation = elevation.dp, borderWidth = borderWidth.dp,
+    )
+    if (onClick != null) {
+        m = m.pressClickable { onClick() }
+    }
+    Box(m) { content() }
+}
+
+/**
+ * 网页版按钮：主按钮 --solid 纯色白字圆角 15（.primary），
+ * 次按钮 --card 底 + --line 描边 + --ink 字（.quit），
+ * danger 为错题本式 --red-soft 底 + --red 字描边。
+ */
+@Composable
+fun WebButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    danger: Boolean = false,
+    enabled: Boolean = true,
+    corner: Int = 15,
+    onClick: () -> Unit,
+) {
+    val p = LocalPalette.current
+    val tint = when {
+        primary -> if (enabled) p.solid else p.solid.copy(alpha = 0.55f)
+        danger -> p.redSoft
+        else -> null
+    }
+    Box(
+        modifier
+            .webCard(
+                corner = corner.dp,
+                tint = tint,
+                borderColor = if (danger) p.red.copy(alpha = 0.45f) else null,
+                elevation = 0.dp,
+            )
+            .pressClickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            maxLines = 1, softWrap = false,
+            color = when {
+                primary -> Color.White
+                !enabled -> p.muted
+                danger -> p.red
+                else -> p.ink
+            },
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+/** 网页版 chip：选中 --solid 白字，未选 --card 底 + --line 描边。 */
+@Composable
+fun Chip(
+    text: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    horizontalPadding: Int = 14,
+    onClick: () -> Unit,
+) {
+    val p = LocalPalette.current
+    Box(
+        modifier
+            .webCard(
+                corner = 999.dp,
+                tint = if (selected) p.solid else null,
+                elevation = 0.dp,
+            )
+            .pressClickable(onClick = onClick)
+            .padding(horizontal = horizontalPadding.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            maxLines = 1, softWrap = false,
+            color = if (selected) Color.White else p.ink,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
+fun StatusDot(color: Color) {
+    Box(
+        Modifier.size(9.dp).clip(CircleShape).background(color)
+    )
+}
+
+@Composable
+fun SectionTitle(text: String) {
+    val p = LocalPalette.current
+    Text(
+        text,
+        color = p.ink,
+        fontSize = 17.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(vertical = 6.dp),
+    )
+}
+
+@Composable
+fun ConfirmDialog(
+    title: String,
+    body: String,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalPalette.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.card,
+        title = { Text(title, color = p.ink, fontWeight = FontWeight.Bold) },
+        text = { Text(body, color = p.muted, fontSize = 14.sp, lineHeight = 20.sp) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(confirmText, color = p.accent, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消", color = p.muted) }
+        },
+    )
+}
+
+/** 网页版进度条：6px 高，轨道 --line，填充 --solid。 */
+@Composable
+fun ProgressBar(fraction: Float, modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    Box(
+        modifier.fillMaxWidth().height(6.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(p.line)
+    ) {
+        Box(
+            Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(6.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(p.solid)
+        )
+    }
+}
+
+/**
+ * 底部 Tab 栏的占位高度：栏本体约 62dp + 呼吸空间，
+ * 再叠加系统导航栏 inset。滚动页末尾放一个，内容就不会被 Tab 栏盖住。
+ */
+@Composable
+fun BottomNavSpacer(extra: Dp = 0.dp) {
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    Spacer(Modifier.height(86.dp + extra + navBottom))
+}
+
+/**
+ * 底部 Tab 栏，与 iOS 版一致：主页 / 模拟考试 / 我的三 Tab。
+ * 整宽贴底、--card 纯色底 + 顶部 --line 分隔线，选中态 --accent-soft 胶囊滑动 + 主题色字。
+ */
+@Composable
+fun BottomBar(
+    tabs: List<Pair<String, String>>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalPalette.current
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(p.card)
+            .navigationBarsPadding(),
+    ) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+        androidx.compose.foundation.layout.BoxWithConstraints(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            val tabWidth = maxWidth / tabs.size
+            val indicatorX by androidx.compose.animation.core.animateDpAsState(
+                targetValue = tabWidth * selected,
+                animationSpec = androidx.compose.animation.core.spring(
+                    dampingRatio = 0.85f,
+                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                ),
+                label = "tabIndicator",
+            )
+            // 选中胶囊：spring 滑动到目标 Tab
+            Box(
+                Modifier
+                    .offset(x = indicatorX)
+                    .width(tabWidth)
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(p.accentSoft)
+            )
+            Row(Modifier.fillMaxWidth()) {
+                tabs.forEachIndexed { i, (icon, label) ->
+                    val on = i == selected
+                    val fg by androidx.compose.animation.animateColorAsState(
+                        targetValue = if (on) p.accent else p.muted,
+                        animationSpec = androidx.compose.animation.core.tween(240),
+                        label = "tabColor",
+                    )
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .pressClickable { onSelect(i) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(icon, fontSize = 17.sp, color = fg)
+                        Text(
+                            label, fontSize = 11.sp, color = fg,
+                            fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 顶栏（网页版 .quiz-head）：无外层胶囊，返回钮是 --card 底 + --line 描边的圆角方钮，
+ * 标题直接落在页面底上。
+ */
+@Composable
+fun TopBar(
+    title: String,
+    subtitle: String? = null,
+    onBack: (() -> Unit)? = null,
+    horizontalPadding: Dp = 16.dp,
+    trailing: @Composable () -> Unit = {},
+) {
+    val p = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = horizontalPadding, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onBack != null) {
+            Box(
+                Modifier.size(44.dp).webCard(corner = 14.dp, elevation = 0.dp)
+                    .pressClickable(onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("←", color = p.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, color = p.ink, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+            if (subtitle != null) {
+                Text(subtitle, color = p.muted, fontSize = 12.sp)
+            }
+        }
+        trailing()
+    }
+}
+
+/** 轻量纯色卡：--card 纯色 + --line 描边，无阴影，长列表行专用（考试回顾等）。 */
+@Composable
+fun PlainCard(
+    modifier: Modifier = Modifier,
+    corner: Int = 16,
+    onClick: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    val p = LocalPalette.current
+    var m = modifier
+        .clip(RoundedCornerShape(corner.dp))
+        .background(p.card)
+        .border(1.dp, p.line, RoundedCornerShape(corner.dp))
+    if (onClick != null) {
+        m = m.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+        ) { onClick() }
+    }
+    Box(m) { content() }
+}
+=== Theme.kt ===
+package com.dashuyu.shuati.ui
+
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+
+/** 与网页版 CSS 变量一一对应的主题色板。 */
+data class Palette(
+    val bg: Color,
+    val card: Color,
+    val ink: Color,
+    val muted: Color,
+    val line: Color,
+    val accent: Color,
+    val solid: Color,
+    val accentSoft: Color,
+    val green: Color,
+    val greenSoft: Color,
+    val red: Color,
+    val redSoft: Color,
+    val moni: Color,
+    val warn: Color,
+    val dark: Boolean,
+)
+
+enum class AppTheme(val key: String, val label: String, val desc: String) {
+    WARM("warm", "暖橙", "温暖的橙色配色"),
+    BLUE("blue", "海盐蓝", "默认主题 · 清爽蓝白"),
+    SAKURA("sakura", "樱花粉", "柔和的粉紫配色"),
+    TEAL("teal", "松石绿", "清爽的薄荷青绿"),
+    VIOLET("violet", "暮云紫", "静谧的蓝紫配色");
+
+    companion object {
+        fun fromKey(key: String?): AppTheme = entries.firstOrNull { it.key == key } ?: BLUE
+    }
+}
+
+private fun c(hex: Long) = Color(hex)
+
+fun palette(theme: AppTheme, dark: Boolean): Palette = when (theme) {
+    AppTheme.WARM -> if (!dark) Palette(
+        bg = c(0xFFFAF7F2), card = c(0xFFFFFFFF), ink = c(0xFF23201C), muted = c(0xFF8B847B),
+        line = c(0x1A3C2D19), accent = c(0xFFB85C00), solid = c(0xFFA34E00),
+        accentSoft = c(0x1FB85C00), green = c(0xFF1F9D55), greenSoft = c(0x1F1F9D55),
+        red = c(0xFFD93B3B), redSoft = c(0x1FD93B3B), moni = c(0xFF1A7099),
+        warn = c(0xFF9A4D00), dark = false,
+    ) else Palette(
+        bg = c(0xFF131211), card = c(0xFF1D1B19), ink = c(0xFFF3EFE9), muted = c(0xFF9A938A),
+        line = c(0x1AFFF0DC), accent = c(0xFFFFA733), solid = c(0xFFF08A00),
+        accentSoft = c(0x29FFA733), green = c(0xFF3DDC84), greenSoft = c(0x243DDC84),
+        red = c(0xFFFF6B6B), redSoft = c(0x24FF6B6B), moni = c(0xFF8FB0FF),
+        warn = c(0xFFFFA733), dark = true,
+    )
+    AppTheme.BLUE -> if (!dark) Palette(
+        bg = c(0xFFEEF4FF), card = c(0xFFFFFFFF), ink = c(0xFF14233F), muted = c(0xFF526582),
+        line = c(0x24173E80), accent = c(0xFF1D55C7), solid = c(0xFF2F6FED),
+        accentSoft = c(0x1F1D55C7), green = c(0xFF0D763E), greenSoft = c(0x1F0D763E),
+        red = c(0xFFC62B39), redSoft = c(0x1FC62B39), moni = c(0xFF1A7099),
+        warn = c(0xFF9A4D00), dark = false,
+    ) else Palette(
+        bg = c(0xFF0D1524), card = c(0xFF162238), ink = c(0xFFEEF4FF), muted = c(0xFF9FB0CC),
+        line = c(0x24BED7FF), accent = c(0xFF7AA7FF), solid = c(0xFF2F6FED),
+        accentSoft = c(0x297AA7FF), green = c(0xFF3DDC84), greenSoft = c(0x243DDC84),
+        red = c(0xFFFF6B6B), redSoft = c(0x24FF6B6B), moni = c(0xFF8FB8FF),
+        warn = c(0xFFFFA733), dark = true,
+    )
+    AppTheme.SAKURA -> if (!dark) Palette(
+        bg = c(0xFFFFF2F6), card = c(0xFFFFFFFF), ink = c(0xFF3A2030), muted = c(0xFF87657A),
+        line = c(0x24A03C64), accent = c(0xFFB62B60), solid = c(0xFFC43568),
+        accentSoft = c(0x1FB62B60), green = c(0xFF0E7A43), greenSoft = c(0x1F0E7A43),
+        red = c(0xFFC5293F), redSoft = c(0x1FC5293F), moni = c(0xFF8A5AC0),
+        warn = c(0xFF9A4D00), dark = false,
+    ) else Palette(
+        bg = c(0xFF1D1118), card = c(0xFF2A1A24), ink = c(0xFFFDEFF5), muted = c(0xFFD3B6C4),
+        line = c(0x2EFFDCEB), accent = c(0xFFFFA6C2), solid = c(0xFFC93A6E),
+        accentSoft = c(0x33FF8FB3), green = c(0xFF5CE6A0), greenSoft = c(0x295CE6A0),
+        red = c(0xFFFF8090), redSoft = c(0x29FF8090), moni = c(0xFFD9B8FF),
+        warn = c(0xFFFFA733), dark = true,
+    )
+    AppTheme.TEAL -> if (!dark) Palette(
+        bg = c(0xFFEEFAF5), card = c(0xFFFFFFFF), ink = c(0xFF103A32), muted = c(0xFF4C7169),
+        line = c(0x24105A4B), accent = c(0xFF15705A), solid = c(0xFF13765F),
+        accentSoft = c(0x1F15705A), green = c(0xFF0E7A43), greenSoft = c(0x1F0E7A43),
+        red = c(0xFFC5293F), redSoft = c(0x1FC5293F), moni = c(0xFF3A6FB0),
+        warn = c(0xFF9A4D00), dark = false,
+    ) else Palette(
+        bg = c(0xFF0B1B18), card = c(0xFF122622), ink = c(0xFFEFFCF8), muted = c(0xFFA9C9C1),
+        line = c(0x2EC8FFF0), accent = c(0xFF63E4C6), solid = c(0xFF127A64),
+        accentSoft = c(0x334FD6B8), green = c(0xFF56E39A), greenSoft = c(0x2956E39A),
+        red = c(0xFFFF8080), redSoft = c(0x29FF8080), moni = c(0xFF93D2F7),
+        warn = c(0xFFFFA733), dark = true,
+    )
+    AppTheme.VIOLET -> if (!dark) Palette(
+        bg = c(0xFFF2F0FF), card = c(0xFFFFFFFF), ink = c(0xFF2A2348), muted = c(0xFF6D6590),
+        line = c(0x245A41B4), accent = c(0xFF6248CC), solid = c(0xFF5F45CF),
+        accentSoft = c(0x1F6248CC), green = c(0xFF0E7A43), greenSoft = c(0x1F0E7A43),
+        red = c(0xFFC5293F), redSoft = c(0x1FC5293F), moni = c(0xFF2C7FA8),
+        warn = c(0xFF9A4D00), dark = false,
+    ) else Palette(
+        bg = c(0xFF120E24), card = c(0xFF1D1736), ink = c(0xFFF5F1FF), muted = c(0xFFC2B8E2),
+        line = c(0x2EE1D4FF), accent = c(0xFFB7A0FF), solid = c(0xFF6B50D8),
+        accentSoft = c(0x33B7A0FF), green = c(0xFF5CE6A0), greenSoft = c(0x295CE6A0),
+        red = c(0xFFFF8080), redSoft = c(0x29FF8080), moni = c(0xFF93D2F7),
+        warn = c(0xFFFFA733), dark = true,
+    )
+}
+
+val LocalPalette = staticCompositionLocalOf<Palette> { palette(AppTheme.BLUE, false) }
+
+@Composable
+fun ShuatiTheme(theme: AppTheme, content: @Composable () -> Unit) {
+    val dark = isSystemInDarkTheme()
+    val p = palette(theme, dark)
+    val scheme = if (dark) darkColorScheme(
+        primary = p.solid, onPrimary = Color.White, background = p.bg, surface = p.card,
+        onBackground = p.ink, onSurface = p.ink, onSurfaceVariant = p.muted,
+        outline = p.line, error = p.red,
+        surfaceVariant = p.card, surfaceContainer = p.card,
+        surfaceContainerHigh = p.card, surfaceContainerHighest = p.card,
+        primaryContainer = p.accentSoft, onPrimaryContainer = p.accent,
+        secondaryContainer = p.accentSoft, onSecondaryContainer = p.accent,
+    ) else lightColorScheme(
+        primary = p.solid, onPrimary = Color.White, background = p.bg, surface = p.card,
+        onBackground = p.ink, onSurface = p.ink, onSurfaceVariant = p.muted,
+        outline = p.line, error = p.red,
+        surfaceVariant = p.card, surfaceContainer = p.card,
+        surfaceContainerHigh = p.card, surfaceContainerHighest = p.card,
+        primaryContainer = p.accentSoft, onPrimaryContainer = p.accent,
+        secondaryContainer = p.accentSoft, onSecondaryContainer = p.accent,
+    )
+    CompositionLocalProvider(LocalPalette provides p) {
+        MaterialTheme(colorScheme = scheme, content = content)
+    }
+}
+=== WebStyle.kt ===
+package com.dashuyu.shuati.ui
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/**
+ * 网页版视觉（web-cloud/index.html 的 CSS 变量体系）：
+ * - 页面底 = 主题 --bg 纯色，卡片 = --card 纯色 + 1px --line 描边（无阴影）
+ * - 主按钮 = --solid 纯色白字，次按钮 = --card 底 + --line 描边
+ * 不再手搓液态玻璃：没有半透明渐变、镜面描边和折射，模块下面不会再有异色底块。
+ */
+
+/** 页面纯色底（网页版 body{background:var(--bg)}）。 */
+@Composable
+fun PageBackground(modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    Box(modifier.fillMaxSize().background(p.bg))
+}
+
+/**
+ * 网页版卡片底：纯色填充 + 描边。
+ * 阴影已移除：v5.3 选项卡 2dp 阴影在两仪渲染路径下异常放大成灰块吞卡，
+ * elevation 参数保留兼容调用方但不再绘制。
+ * tint 非空时用该纯色填充（主按钮/选中态的 --solid），不描边；
+ * borderColor 非空时用它描边（选项答对/答错/选中态）。
+ */
+@Composable
+fun Modifier.webCard(
+    corner: Dp = 20.dp,
+    tint: Color? = null,
+    borderColor: Color? = null,
+    elevation: Dp = 0.dp,
+    borderWidth: Dp = 1.dp,
+): Modifier {
+    val p = LocalPalette.current
+    val shape = RoundedCornerShape(corner)
+    // soft 色带 alpha：先与卡片底合成不透明纯色再填充，
+    // 否则半透明层会透出下方阴影/页面底，整卡发灰、内层出现异色长条
+    val fill = when {
+        tint == null -> p.card
+        tint.alpha >= 1f -> tint
+        else -> tint.compositeOver(p.card)
+    }
+    var m = this
+        .clip(shape)
+        .background(fill, shape)
+    val stroke = borderColor ?: if (tint == null) p.line else null
+    if (stroke != null) {
+        m = m.border(borderWidth, stroke, shape)
+    }
+    return m
+}
+
+/** 网页版 :active 按压：轻微缩放 0.985，无弹性回弹。 */
+@Composable
+fun Modifier.pressClickable(enabled: Boolean = true, onClick: () -> Unit): Modifier {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.985f else 1f,
+        animationSpec = tween(90),
+        label = "pressScale",
+    )
+    return this
+        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .clickable(interactionSource = interaction, indication = null, enabled = enabled) { onClick() }
+}
+=== QuizView.swift 53-137,256-563 ===
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                controlPanel
+                if let question = question {
+                    questionCard(question)
+                        .id(question.index)
+                        .transition(.asymmetric(
+                            insertion: .move(edge: slideDirection >= 0 ? .trailing : .leading)
+                                .combined(with: .opacity),
+                            removal: .move(edge: slideDirection >= 0 ? .leading : .trailing)
+                                .combined(with: .opacity)))
+                } else {
+                    emptyCard
+                        .transition(.opacity)
+                }
+            }
+            .padding(16)
+        }
+        .background(Theme.ambientBackground)
+        .navigationTitle(bank.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    dismiss()
+                } label: {
+                    Label("返回", systemImage: "chevron.left")
+                }
+                .fixedSize()
+                .accessibilityLabel("返回")
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            bottomBar
+        }
+        .simultaneousGesture(swipeGesture)
+        .background(InteractivePopDisabler())
+        .sheet(isPresented: $showTicket) {
+            ticketSheet
+        }
+        .confirmationDialog(
+            pendingMode.map { "切换到「\($0.label)」" } ?? "",
+            isPresented: Binding(
+                get: { pendingMode != nil },
+                set: { if !$0 { pendingMode = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("确定") {
+                if let mode = pendingMode {
+                    cancelAuto()
+                    store.setMode(bank: bank, mode: mode, type: progress.type)
+                    enterQuestion()
+                }
+                pendingMode = nil
+            }
+            Button("取消", role: .cancel) { pendingMode = nil }
+        } message: {
+            Text("切换后从第一题开始，已答记录保留。")
+        }
+        .onAppear {
+            if let startIndex = startIndex, !didJumpToStart {
+                didJumpToStart = true
+                store.jump(bank: bank, toQuestion: startIndex)
+            }
+            enterQuestion()
+        }
+        .onDisappear { cancelAuto() }
+        .onChange(of: currentIndex) { _, _ in enterQuestion() }
+        .onChange(of: store.settings.shuffle) { _, _ in rebuildOptionOrder() }
+        .onChange(of: store.settings.recite) { _, isRecite in
+            if isRecite {
+                cancelAuto()
+                picks = []
+            } else {
+                picks = record?.picked ?? []
+            }
+        }
+    }
+
+    // MARK: - 控制面板（模式 / 题型 / 开关）
+
+    private func questionCard(_ question: Question) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Text("第 \(at + 1)/共 \(list.count) 题 · 原题号 \(question.index + 1)")
+                    .font(.caption)
+                    .foregroundColor(Theme.textSecondary)
+                Text(question.type.label)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Theme.accent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Theme.accentSoft)
+                    .cornerRadius(8)
+                Spacer()
+                statusBadge
+            }
+
+            Text(question.stem)
+                .font(.system(size: 17))
+                .foregroundColor(Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if question.type == .judge {
+                HStack(spacing: 12) {
+                    judgeButton(question, key: "true", label: "正确")
+                    judgeButton(question, key: "false", label: "错误")
+                }
+            } else {
+                VStack(spacing: 10) {
+                    ForEach(Array(displayOptions(question).enumerated()), id: \.offset) { position, item in
+                        optionButton(question, position: position, originalIndex: item)
+                    }
+                }
+            }
+
+            if question.type == .multi && !answered && !recite {
+                Button {
+                    submit(picks)
+                } label: {
+                    Text(picks.isEmpty ? "选好后点确认" : "确认（已选 \(picks.count) 项）")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(Theme.accent)
+                .disabled(picks.isEmpty)
+            }
+
+            if answered || recite {
+                answerBox(question)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+    }
+
+    private var statusBadge: some View {
+        let (text, color): (String, Color) = {
+            if recite { return ("背题", Theme.accent) }
+            switch record?.result {
+            case "right": return ("已答对", Theme.green)
+            case "wrong": return ("已答错", Theme.red)
+            case "skipped": return ("已跳过", Theme.orange)
+            default: return ("未答", Theme.textSecondary)
+            }
+        }()
+        return Text(text)
+            .font(.caption.weight(.semibold))
+            .foregroundColor(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.12))
+            .cornerRadius(8)
+    }
+
+    private enum OptionState { case normal, picked, right, wrong }
+
+    private func optionState(_ question: Question, key: String) -> OptionState {
+        let isAnswer = question.answer.contains(key)
+        let isPicked = effectivePicks.contains(key)
+        if recite { return isAnswer ? .right : .normal }
+        if answered { return isAnswer ? .right : (isPicked ? .wrong : .normal) }
+        return isPicked ? .picked : .normal
+    }
+
+    private func stateColors(_ state: OptionState) -> (bg: Color, border: Color, mark: String?) {
+        switch state {
+        case .normal:
+            return (Theme.pageBackground, Theme.separator.opacity(0.6), nil)
+        case .picked:
+            return (Theme.accentSoft, Theme.accent, "checkmark")
+        case .right:
+            return (Theme.greenSoft, Theme.green, "checkmark")
+        case .wrong:
+            return (Theme.redSoft, Theme.red, "xmark")
+        }
+    }
+
+    /// 显示顺序下的原始选项下标。打乱时字母按显示位置，判题按原始字母。
+    private func displayOptions(_ question: Question) -> [Int] {
+        if optionOrder.count == question.options.count {
+            return optionOrder
+        }
+        return Array(0..<question.options.count)
+    }
+
+    private func optionButton(_ question: Question, position: Int, originalIndex: Int) -> some View {
+        let key = Theme.letter(originalIndex)
+        let state = optionState(question, key: key)
+        let colors = stateColors(state)
+        return Button {
+            choose(key)
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Text(Theme.letter(position))
+                    .font(.subheadline.weight(.bold))
+                    .foregroundColor(state == .normal ? Theme.textSecondary : colors.border)
+                    .frame(width: 26, height: 26)
+                    .background(Theme.cardBackground)
+                    .cornerRadius(13)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 13)
+                            .stroke(colors.border, lineWidth: 1)
+                    )
+                Text(question.options[originalIndex])
+                    .font(.body)
+                    .foregroundColor(Theme.textPrimary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if let mark = colors.mark {
+                    Image(systemName: mark)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundColor(colors.border)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassInteractive(cornerRadius: 12,
+                              tint: state == .normal ? nil : colors.border.opacity(0.35))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(colors.border, lineWidth: state == .normal ? 0.5 : 1.5)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(answered || recite)
+    }
+
+    private func judgeButton(_ question: Question, key: String, label: String) -> some View {
+        let state = optionState(question, key: key)
+        let colors = stateColors(state)
+        return Button {
+            choose(key)
+        } label: {
+            HStack(spacing: 6) {
+                Text(label)
+                    .font(.body.weight(.semibold))
+                    .foregroundColor(Theme.textPrimary)
+                if let mark = colors.mark {
+                    Image(systemName: mark)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundColor(colors.border)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
+            .glassInteractive(cornerRadius: 12,
+                              tint: state == .normal ? nil : colors.border.opacity(0.35))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(colors.border, lineWidth: state == .normal ? 0.5 : 1.5)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(answered || recite)
+    }
+
+    private func answerBox(_ question: Question) -> some View {
+        let isRight = record?.result == "right"
+        return VStack(alignment: .leading, spacing: 8) {
+            if recite {
+                Text("答案：\(displayText(question, keys: question.answer))")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(Theme.green)
+            } else {
+                Text(isRight ? "答对了" : "答错了")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(isRight ? Theme.green : Theme.red)
+                Text("正确答案：\(displayText(question, keys: question.answer))")
+                    .font(.subheadline)
+                    .foregroundColor(Theme.textPrimary)
+                if !isRight {
+                    Text("你的答案：\(displayText(question, keys: effectivePicks))")
+                        .font(.subheadline)
+                        .foregroundColor(Theme.textPrimary)
+                }
+            }
+            if !question.explanation.isEmpty {
+                Text(question.explanation)
+                    .font(.subheadline)
+                    .foregroundColor(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(recite || isRight ? Theme.greenSoft : Theme.redSoft)
+        .cornerRadius(12)
+    }
+
+    /// 把原始字母换算成显示位置的字母（打乱时答案字母随显示走）。
+    private func displayText(_ question: Question, keys: [String]) -> String {
+        if question.type == .judge {
+            guard let first = keys.first else { return "未答" }
+            return first == "true" ? "正确" : "错误"
+        }
+        if keys.isEmpty { return "未答" }
+        let order = displayOptions(question)
+        let letters = keys.compactMap { key -> String? in
+            guard let original = Theme.letterIndex(key),
+                  let position = order.firstIndex(of: original) else { return key }
+            return Theme.letter(position)
+        }
+        return letters.sorted().joined(separator: "、")
+    }
+
+    private var emptyCard: some View {
+        VStack(spacing: 14) {
+            Text(emptyText)
+                .font(.subheadline)
+                .foregroundColor(Theme.textSecondary)
+                .multilineTextAlignment(.center)
+            Button("回到顺序模式") {
+                cancelAuto()
+                store.setMode(bank: bank, mode: .order, type: "all")
+                enterQuestion()
+            }
+            .buttonStyle(.glassProminent)
+            .tint(Theme.accent)
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 20)
+            .frame(height: 42)
+        }
+        .frame(maxWidth: .infinity)
+        .cardStyle()
+    }
+
+    private var emptyText: String {
+        switch progress.mode {
+        case .wrong: return "还没有错题，先去刷几道吧"
+        case .saved: return "还没有收藏的题，刷题时点星标收藏"
+        default: return "这个筛选下没有题"
+        }
+    }
+
+    // MARK: - 底部栏
+
+    private var bottomBar: some View {
+        GlassEffectContainer(spacing: 8) {
+        HStack(spacing: 8) {
+            barButton(title: "上一题", icon: "chevron.left", disabled: at <= 0 || list.isEmpty) {
+                go(step: -1)
+            }
+            barButton(title: isSaved ? "已收藏" : "收藏",
+                      icon: isSaved ? "star.fill" : "star",
+                      tint: isSaved ? Theme.orange : Theme.textPrimary,
+                      disabled: currentIndex == nil) {
+                if let index = currentIndex {
+                    store.toggleSaved(bank: bank, index: index)
+                }
+            }
+            barButton(title: "题卡", icon: "square.grid.3x3", disabled: false) {
+                showTicket = true
+            }
+            barButton(title: "下一题", icon: "chevron.right",
+                      disabled: list.isEmpty || at >= list.count - 1) {
+                go(step: 1)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        }
+    }
+
+    private func barButton(title: String, icon: String, tint: Color = Theme.textPrimary,
+                           disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .semibold))
+                Text(title)
+                    .font(.caption)
+            }
+            .foregroundColor(disabled ? Theme.textSecondary.opacity(0.4) : tint)
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+        }
+        .buttonStyle(.glass)
+        .disabled(disabled)
+    }
+
+    // MARK: - 题卡
+
+    /// 题卡独立成子视图：打开时只构建一次轻量快照（见 TicketSheetView），
+    /// 不随 QuizView body 刷新反复 filter 全题库。
