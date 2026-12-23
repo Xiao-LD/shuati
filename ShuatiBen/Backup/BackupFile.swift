@@ -42,6 +42,7 @@ enum BackupFile {
 
     /// 解析并校验备份文件。校验：app 字段、version <= 当前版本、
     /// data 为字符串字典且含至少一个 qb. 键。不通过抛 BackupError，不动本机记录。
+    @MainActor
     static func parse(_ raw: Data) throws -> PendingBackup {
         guard let object = try? JSONSerialization.jsonObject(with: raw),
               let root = object as? [String: Any] else {
