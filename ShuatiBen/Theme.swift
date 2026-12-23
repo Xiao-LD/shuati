@@ -106,5 +106,6 @@ extension View {
                 self.glassEffect(.regular.interactive(), in: .rect(cornerRadius: cornerRadius))
             }
         }
+        .contentShape(.rect(cornerRadius: cornerRadius))
     }
 }
