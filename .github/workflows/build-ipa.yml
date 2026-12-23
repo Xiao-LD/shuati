@@ -22,7 +22,7 @@ jobs:
           banks = 'ShuatiBen/Resources/banks'
           expected = {
               'biandian-mid': '248c57ac372f8a7bd135be52bbabb096ad599f5890b7fcff504956984720085e',
-              'gaoji': '4f2ab2c1cc37ca0fe745ea969e22e48e5a411983d767226555134c86d67d6251',
+              'gaoji': 'c73b7652d824110c40e8dfa26c46ae80410282f41c93961feb6aa39e86cfe3c2',
           }
           for name, sha in expected.items():
               parts = sorted(glob.glob(f'{banks}/parts/{name}.json.gz.b64.part*'))
