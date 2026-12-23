@@ -499,4 +499,20 @@ final class AppStore: ObservableObject {
         }
         loadAll()
     }
+
+    /// 从备份文件覆盖恢复（data 为 BackupFile.parse 校验通过的键值表）。
+    /// 恢复后把备份里各题库 progress 的 updatedAt 刷到当前时间，并触发
+    /// onLocalChange，让云同步下次以本机（刚恢复的记录）为准上传，
+    /// 避免云端旧记录把恢复结果覆盖回去。
+    func restoreBackup(_ data: [String: String]) {
+        importSyncData(data)
+        let now = Self.nowMs
+        for bank in allBankIDs where data[progressKey(bank)] != nil {
+            guard var p = progress[bank] else { continue }
+            p.updatedAt = now
+            progress[bank] = p
+            persistProgress(bank)
+        }
+        notifyChange()
+    }
 }
