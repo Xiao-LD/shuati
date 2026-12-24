@@ -1,27 +1,17 @@
 import SwiftUI
 
-/// 云同步页：未登录时用户名密码 / 邮箱验证码两页签；
+/// 云同步页：未登录时坚果云账号 + 应用密码表单；
 /// 已登录时账号、状态、诊断、立即同步、手动上传/拉取、退出登录；
-/// 冲突时弹窗选择保留本机还是云端记录。
+/// 冲突时弹窗选择保留本机还是云端记录（默认倾向本机）。
 /// 与 HomeView 约定：sheet 中以 SyncView(store:sync:) 呈现。
 struct SyncView: View {
     private let store: AppStore
     @ObservedObject private var sync: SyncEngine
     @Environment(\.dismiss) private var dismiss
 
-    private enum LoginTab: String, CaseIterable {
-        case username = "用户名密码"
-        case email = "邮箱验证码"
-    }
-
-    @State private var tab: LoginTab = .username
     @State private var identity: String = ""
     @State private var password: String = ""
     @State private var showPassword: Bool = false
-    @State private var email: String = ""
-    @State private var code: String = ""
-    @State private var showRegisterInfo: Bool = false
-    @State private var countdown: Int = 0
     @State private var didPrefill: Bool = false
 
     init(store: AppStore, sync: SyncEngine) {
@@ -61,11 +51,11 @@ struct SyncView: View {
                 ),
                 presenting: sync.pendingChoice
             ) { _ in
-                Button("用云端记录") {
-                    Task { await sync.resolveChoice(useLocal: false) }
-                }
-                Button("用本机记录", role: .destructive) {
+                Button("用本机记录（推荐）") {
                     Task { await sync.resolveChoice(useLocal: true) }
+                }
+                Button("用云端记录", role: .destructive) {
+                    Task { await sync.resolveChoice(useLocal: false) }
                 }
             } message: { choice in
                 Text(choiceMessage(choice))
@@ -95,7 +85,7 @@ struct SyncView: View {
     @ViewBuilder
     private var loginSections: some View {
         Section {
-            Text("登录后刷题进度、错题本、收藏和考试记录会同步到云端。未登录也可以正常刷题，记录只存在本机。")
+            Text("iOS 版云同步走坚果云：登录后刷题进度、错题本、收藏和考试记录会同步到你坚果云的「刷题本同步」文件夹。未登录也可以正常刷题，记录只存在本机。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             if sync.status == .kicked {
@@ -103,107 +93,55 @@ struct SyncView: View {
                     .font(.footnote)
                     .foregroundStyle(.orange)
             }
-            Picker("登录方式", selection: $tab) {
-                ForEach(LoginTab.allCases, id: \.self) { item in
-                    Text(item.rawValue).tag(item)
-                }
-            }
-            .pickerStyle(.segmented)
         }
 
-        if tab == .username {
-            Section {
-                TextField("用户名或邮箱", text: $identity)
-                    .textContentType(.username)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                HStack {
-                    Group {
-                        if showPassword {
-                            TextField("密码（8–32 位，含字母和数字）", text: $password)
-                        } else {
-                            SecureField("密码（8–32 位，含字母和数字）", text: $password)
-                        }
-                    }
-                    .textContentType(.password)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    Button(showPassword ? "隐藏" : "显示") {
-                        showPassword.toggle()
-                    }
-                    .buttonStyle(.glass)
-                    .font(.footnote)
-                }
-                Button {
-                    Task { await sync.signIn(identity: identity, password: password) }
-                } label: {
-                    HStack {
-                        Spacer()
-                        if sync.isWorking {
-                            ProgressView()
-                        }
-                        Text("登录并同步").fontWeight(.semibold)
-                        Spacer()
+        Section {
+            TextField("坚果云账号（邮箱或手机号）", text: $identity)
+                .keyboardType(.emailAddress)
+                .textContentType(.username)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            HStack {
+                Group {
+                    if showPassword {
+                        TextField("应用密码（不是登录密码）", text: $password)
+                    } else {
+                        SecureField("应用密码（不是登录密码）", text: $password)
                     }
                 }
-                .buttonStyle(.glassProminent)
-                .tint(Theme.accent)
-                .disabled(sync.isWorking || identity.isEmpty || password.isEmpty)
+                .textContentType(.password)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                Button(showPassword ? "隐藏" : "显示") {
+                    showPassword.toggle()
+                }
+                .buttonStyle(.glass)
+                .font(.footnote)
             }
+            Button {
+                Task { await sync.signIn(identity: identity, password: password) }
+            } label: {
+                HStack {
+                    Spacer()
+                    if sync.isWorking {
+                        ProgressView()
+                    }
+                    Text("登录并同步").fontWeight(.semibold)
+                    Spacer()
+                }
+            }
+            .buttonStyle(.glassProminent)
+            .tint(Theme.accent)
+            .disabled(sync.isWorking || identity.isEmpty || password.isEmpty)
+        }
 
-            Section {
-                DisclosureGroup("没有账号？查看开通方式", isExpanded: $showRegisterInfo) {
-                    Text("用户名账号无需绑定邮箱：请管理员在 CloudBase 控制台「身份认证 → 用户管理 → 新建用户」里只填用户名和密码创建账号。创建后回到上方，填用户名和密码即可登录同步。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Text("App 内不能直接用用户名+密码自助注册（CloudBase 官方限制，防批量注册无效账号）。如需自助开通，也可改用邮箱验证码登录，首次验证会自动创建邮箱账号；这不是用户名账号的必填步骤。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Button("改用邮箱验证码登录") {
-                        tab = .email
-                    }
-                    .buttonStyle(.glass)
-                    .font(.footnote)
-                }
-            }
-        } else {
-            Section {
-                HStack {
-                    TextField("请输入邮箱", text: $email)
-                        .keyboardType(.emailAddress)
-                        .textContentType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button(countdown > 0 ? "\(countdown) 秒后重发" : "发送验证码") {
-                        Task {
-                            if await sync.sendEmailCode(email: email) {
-                                startCountdown()
-                            }
-                        }
-                    }
-                    .buttonStyle(.glass)
-                    .font(.footnote)
-                    .disabled(sync.isWorking || countdown > 0 || email.isEmpty)
-                }
-                TextField("请输入邮箱验证码", text: $code)
-                    .keyboardType(.numberPad)
-                    .textContentType(.oneTimeCode)
-                Button {
-                    Task { await sync.signInWithEmailCode(email: email, code: code) }
-                } label: {
-                    HStack {
-                        Spacer()
-                        if sync.isWorking {
-                            ProgressView()
-                        }
-                        Text("登录并同步").fontWeight(.semibold)
-                        Spacer()
-                    }
-                }
-                .buttonStyle(.glassProminent)
-                .tint(Theme.accent)
-                .disabled(sync.isWorking || email.isEmpty || code.isEmpty)
-            }
+        Section {
+            Text("应用密码不是登录密码：请先在坚果云网页登录，进入「账户信息—安全选项」，在「第三方应用管理」里添加应用并生成应用密码，再把生成的应用密码填到上面。账号和应用密码只保存在本机钥匙串里。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Text("首次登录时如果坚果云里已有同步文件、且本机也有记录，App 会让你选择保留哪一份，不会直接覆盖；拿不准就选「用本机记录」。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -235,11 +173,8 @@ struct SyncView: View {
         }
 
         Section("诊断") {
-            diagnosticRow(
-                title: "账号",
-                value: sync.userLabel
-                    + (sync.diagnostics.uidTail.isEmpty ? "" : "（uid …\(sync.diagnostics.uidTail)）")
-            )
+            diagnosticRow(title: "坚果云账号", value: sync.userLabel)
+            diagnosticRow(title: "同步文件", value: "刷题本同步/shuati-sync.json")
             diagnosticRow(title: "本机", value: sync.diagnostics.local.text)
             if let cloud = sync.diagnostics.cloud {
                 diagnosticRow(title: "云端", value: cloud.text + (sync.diagnostics.cloudUpdatedAt.map { "（更新于 \(SyncEngine.formatTime($0))）" } ?? ""))
@@ -314,38 +249,21 @@ struct SyncView: View {
             }
         }
         return """
-        本机和云端都有刷题记录且不一样，选一份保留，另一份会被覆盖。选之前请核对两边题数。
+        本机和坚果云都有刷题记录且不一样，选一份保留，另一份会被覆盖。选之前请核对两边题数；拿不准就选「用本机记录」。
 
         本机记录：\(choice.local.text)
         \(cloudLine)
         """
     }
 
-    /// 记住上次登录的用户名/邮箱（不存密码），打开登录页自动预填；
-    /// 记住的是邮箱时切到邮箱页签，记住的是用户名时停在用户名页签只需输密码。
+    /// 记住上次登录的坚果云账号（应用密码存 Keychain，不在此预填），打开登录页自动预填账号。
     private func prefill() {
         _ = store
         guard !didPrefill else { return }
         didPrefill = true
         let remembered = sync.rememberedLoginId
-        guard !remembered.isEmpty else { return }
-        if remembered.contains("@") {
-            email = remembered
+        if !remembered.isEmpty {
             identity = remembered
-            tab = .email
-        } else {
-            identity = remembered
-            tab = .username
-        }
-    }
-
-    private func startCountdown() {
-        countdown = 60
-        Task { @MainActor in
-            while countdown > 0 {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                if countdown > 0 { countdown -= 1 }
-            }
         }
     }
 }
