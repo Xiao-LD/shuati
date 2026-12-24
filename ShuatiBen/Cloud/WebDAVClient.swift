@@ -201,7 +201,8 @@ final class WebDAVClient {
         switch status {
         case 200:
             return Self.parseDocument(data)
-        case 404:
+        case 404, 409:
+            // 坚果云对不存在的目录下文件返回 409 而非 404，同样视为云端暂无记录。
             return nil
         case 401, 403:
             throw WebDAVError.authFailed
