@@ -97,10 +97,12 @@ struct SyncMeta: Codable {
 
 // MARK: - SyncEngine
 
-/// 云同步引擎：与网页版 cloud-sync.js 同一协议（同一环境、同一 sync 集合、
-/// 同一记录格式 {qb.*: JSON 字符串}），保证网页 / iOS 两端互通。
+/// 云同步引擎：iOS 版后端为坚果云 WebDAV（网页 / 安卓仍走 CloudBase）。
+/// 同步文件内容与旧 CloudBase 文档同构，payload 仍是 {qb.*: JSON 字符串}，
+/// 冲突判断、哈希、防空覆盖等逻辑沿用旧版。
 /// 本地记录经 AppStore.exportSyncData / importSyncData 进出，
-/// 本地变更经 store.onLocalChange 通知，防抖 3 秒自动上传。
+/// 本地变更经 store.onLocalChange 通知，攒 60 秒防抖上传（省坚果云流量），
+/// 切后台时补传。
 @MainActor
 final class SyncEngine: ObservableObject {
     @Published private(set) var status: SyncStatus = .idle
@@ -112,11 +114,11 @@ final class SyncEngine: ObservableObject {
     @Published private(set) var pendingForce: SyncForceConfirmation?
     @Published private(set) var isLoggedIn: Bool = false
     @Published private(set) var isWorking: Bool = false
-    /// 登录 / 发送验证码等操作的最近一条提示（成功或失败），供 SyncView 显示。
+    /// 登录 / 同步等操作的最近一条提示（成功或失败），供 SyncView 显示。
     @Published private(set) var actionMessage: String = ""
     @Published private(set) var actionMessageIsError: Bool = false
 
-    static let kickedText = "账号已在其他设备登录，请重新登录。记录还在云端，重新登录即可接着刷。"
+    static let kickedText = "坚果云登录已失效（应用密码可能已被删除或修改），请重新登录。记录还在本机，不会丢。"
 
     var statusDotColor: Color {
         switch status {
@@ -129,7 +131,7 @@ final class SyncEngine: ObservableObject {
 
     var statusLabel: String {
         if !isLoggedIn {
-            return status == .kicked ? "账号已在其他设备登录，请重新登录" : "未登录"
+            return status == .kicked ? "坚果云登录已失效，请重新登录" : "未登录坚果云"
         }
         switch status {
         case .syncing: return "同步中…"
@@ -138,19 +140,19 @@ final class SyncEngine: ObservableObject {
         case .empty: return "云端暂无记录"
         case .error: return "同步失败"
         case .choose: return "待选择保留哪份记录"
-        case .kicked: return "账号已在其他设备登录，请重新登录"
+        case .kicked: return "坚果云登录已失效，请重新登录"
         case .idle: return "已登录"
         }
     }
 
-    /// 记住的上次登录标识（用户名或邮箱，不存密码），登录页预填用。
+    /// 记住的上次坚果云账号（邮箱或手机号），登录页预填用。应用密码只存 Keychain。
     var rememberedLoginId: String {
         let meta = loadMeta()
         return meta.lastLoginId ?? meta.username ?? meta.email ?? ""
     }
 
     private let store: AppStore
-    private let client = CloudBaseClient()
+    private let client = WebDAVClient()
     private var currentUser: CloudUser?
 
     private var applyingCloud = false
@@ -167,8 +169,8 @@ final class SyncEngine: ObservableObject {
     private var lastCheckAtMs: Int64 = 0
 
     private static let metaKey = "qb.cloudSync"
-    private static let debounceSeconds: UInt64 = 3
-    private static let pollSeconds: UInt64 = 4
+    private static let debounceSeconds: UInt64 = 60
+    private static let pollSeconds: UInt64 = 30
 
     init(store: AppStore) {
         self.store = store
@@ -177,20 +179,13 @@ final class SyncEngine: ObservableObject {
             status = .pending
             statusText = "有记录待同步"
         }
-        // 有本地 session 时先按元数据展示登录态，稍后异步校验并同步。
-        if client.hasSession, let uid = meta.uid, !uid.isEmpty {
-            currentUser = CloudUser(
-                uid: uid,
-                email: meta.email ?? "",
-                username: meta.username ?? "",
-                displayName: meta.displayName ?? ""
-            )
+        // Keychain 里有坚果云凭证时先展示登录态，稍后异步同步校验。
+        // 旧版 CloudBase 登录态不迁移：没有坚果云凭证就是未登录，
+        // 本机记录原样保留，登录坚果云后按冲突规则处理，绝不静默覆盖。
+        if let restored = client.restoredUser() {
+            currentUser = restored
             isLoggedIn = true
-            userLabel = Self.displayLabel(currentUser)
-        } else if Self.wasLoggedIn(meta) {
-            // 此前登录过、现在 session 没了：多为被其他设备挤下线。
-            status = .kicked
-            statusText = Self.kickedText
+            userLabel = Self.displayLabel(restored)
         }
         refreshDerivedTexts()
         lastSeenDirtyHash = Self.dirtyHash(localData())
@@ -211,8 +206,18 @@ final class SyncEngine: ObservableObject {
             }
         }
 
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleBackground()
+            }
+        }
+
         startPolling()
-        if client.hasSession {
+        if client.hasCredentials {
             Task { [weak self] in
                 await self?.restoreSession()
             }
@@ -221,68 +226,24 @@ final class SyncEngine: ObservableObject {
 
     // MARK: 登录 / 退出
 
-    /// 用户名/邮箱 + 密码登录（账号由管理员在控制台创建，App 内不做纯用户名注册）。
+    /// 坚果云账号（邮箱或手机号）+ 应用密码登录。
+    /// 应用密码不是登录密码，在坚果云网页「账户信息—安全选项」生成。
     func signIn(identity rawIdentity: String, password: String) async {
         let identity = rawIdentity.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let error = Self.validateLoginIdentity(identity) {
-            setActionMessage(error, isError: true)
+        if identity.isEmpty || identity.contains(where: { $0.isWhitespace }) {
+            setActionMessage("请输入坚果云账号（邮箱或手机号）。", isError: true)
             return
         }
-        if let error = Self.validatePassword(password) {
-            setActionMessage(error, isError: true)
+        if password.isEmpty {
+            setActionMessage("请输入应用密码（不是登录密码，在坚果云网页「账户信息—安全选项」生成）。", isError: true)
             return
         }
         isWorking = true
-        setActionMessage("正在登录…", isError: false)
+        setActionMessage("正在登录坚果云…", isError: false)
         let prevMeta = loadMeta()
         do {
-            let user = try await client.signIn(identity: identity, password: password)
+            let user = try await client.signIn(account: identity, appPassword: password)
             await finishLogin(user: user, identity: identity, prevMeta: prevMeta)
-        } catch {
-            setActionMessage(Self.friendlyMessage(error, fallback: "登录失败"), isError: true)
-        }
-        isWorking = false
-    }
-
-    /// 发送邮箱验证码（首次验证自动创建邮箱账号，与网页版一致）。
-    @discardableResult
-    func sendEmailCode(email rawEmail: String) async -> Bool {
-        let email = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard Self.isValidEmail(email) else {
-            setActionMessage("请输入正确的邮箱地址。", isError: true)
-            return false
-        }
-        isWorking = true
-        setActionMessage("正在发送验证码…", isError: false)
-        do {
-            _ = try await client.sendEmailCode(email: email)
-            setActionMessage("验证码已发送到 \(Self.maskEmail(email))，请查收（留意垃圾邮件箱）。", isError: false)
-            isWorking = false
-            return true
-        } catch {
-            setActionMessage(Self.friendlyMessage(error, fallback: "验证码发送失败"), isError: true)
-            isWorking = false
-            return false
-        }
-    }
-
-    func signInWithEmailCode(email rawEmail: String, code rawCode: String) async {
-        let email = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines)
-        let code = rawCode.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard Self.isValidEmail(email) else {
-            setActionMessage("请输入正确的邮箱地址。", isError: true)
-            return
-        }
-        guard !code.isEmpty else {
-            setActionMessage("请输入验证码。", isError: true)
-            return
-        }
-        isWorking = true
-        setActionMessage("正在登录…", isError: false)
-        let prevMeta = loadMeta()
-        do {
-            let user = try await client.signInWithEmailCode(email: email, code: code)
-            await finishLogin(user: user, identity: email, prevMeta: prevMeta)
         } catch {
             setActionMessage(Self.friendlyMessage(error, fallback: "登录失败"), isError: true)
         }
@@ -292,7 +253,7 @@ final class SyncEngine: ObservableObject {
     func signOut() async {
         signingOut = true
         debounceTask?.cancel()
-        await client.signOut()
+        client.signOut()
         currentUser = nil
         isLoggedIn = false
         userLabel = ""
@@ -301,7 +262,7 @@ final class SyncEngine: ObservableObject {
         cloudSummary = nil
         cloudUpdatedAtMs = 0
         lastCheckAtMs = 0
-        // 清登录态但保留 uid 与 lastLoginId：下次预填用户名，
+        // 清登录态但保留 uid 与 lastLoginId：下次预填账号，
         // 且换账号登录时 decideSync 仍能识别「换了账号」。
         saveMeta { meta in
             meta.email = ""
@@ -316,14 +277,12 @@ final class SyncEngine: ObservableObject {
     }
 
     private func finishLogin(user: CloudUser, identity: String, prevMeta: SyncMeta) async {
-        var user = user
-        if user.email.isEmpty, identity.contains("@") { user.email = identity }
-        if user.username.isEmpty, !identity.contains("@") { user.username = identity }
         currentUser = user
         isLoggedIn = true
         userLabel = Self.displayLabel(user)
         // 先保留登录前元数据供 decideSync 判断首次登录/换账号，
-        // 再写入当前账号（顺序与网页版一致，否则换账号保护会被自己绕过）。
+        // 再写入当前账号（否则换账号/换后端保护会被自己绕过，
+        // 首次切坚果云时本机与云端都有记录必须让用户选）。
         saveMeta { meta in
             meta.uid = user.uid
             meta.email = user.email
@@ -337,7 +296,7 @@ final class SyncEngine: ObservableObject {
         if pendingChoice != nil {
             setActionMessage("登录成功，请选择要保留的记录。", isError: false)
         } else if status == .empty {
-            setActionMessage("登录成功，但云端暂无刷题记录，本机也没有记录可上传。请先在有刷题记录的设备登录同一账号，等记录上传后，再回来点「立即同步」。", isError: true)
+            setActionMessage("登录成功，但坚果云暂无刷题记录，本机也没有记录可上传。刷几道题后会自动上传。", isError: true)
         } else if status == .error {
             setActionMessage("登录成功，但同步失败：\(statusText) 记录还在本机，可稍后点「立即同步」重试。", isError: true)
         } else if status == .kicked {
@@ -349,28 +308,8 @@ final class SyncEngine: ObservableObject {
     }
 
     private func restoreSession() async {
-        let prevMeta = loadMeta()
-        do {
-            let user = try await client.currentUser()
-            currentUser = user
-            isLoggedIn = true
-            userLabel = Self.displayLabel(user)
-            saveMeta { meta in
-                meta.uid = user.uid
-                if !user.email.isEmpty { meta.email = user.email }
-                if !user.username.isEmpty { meta.username = user.username }
-                meta.displayName = Self.displayLabel(user)
-                meta.loggedIn = true
-            }
-            await initialCheck(freshLogin: false, prevMeta: prevMeta)
-        } catch let error as CloudBaseError where error.isAuthError {
-            _ = handleSessionLost()
-        } catch {
-            // 网络失败拿不到登录状态时不误报被挤：保留原登录态，联网后自动同步。
-            if currentUser != nil {
-                setStatus(.error, "网络连接失败，登录状态未确认；记录还在本机，联网后会自动同步。")
-            }
-        }
+        // 凭证已在 Keychain，直接做一次同步检查；401 说明应用密码失效。
+        await initialCheck(freshLogin: false, prevMeta: nil)
         refreshDerivedTexts()
     }
 
@@ -378,7 +317,7 @@ final class SyncEngine: ObservableObject {
 
     func syncNow() async {
         guard currentUser != nil else {
-            setActionMessage("请先登录后再同步。", isError: true)
+            setActionMessage("请先登录坚果云后再同步。", isError: true)
             return
         }
         if pendingChoice != nil {
@@ -389,7 +328,7 @@ final class SyncEngine: ObservableObject {
         await initialCheck(freshLogin: false, prevMeta: nil)
         isWorking = false
         if status == .empty {
-            setActionMessage("云端暂无刷题记录：请先在有记录的设备登录同一账号上传，再回来同步。", isError: true)
+            setActionMessage("坚果云暂无刷题记录：刷几道题后会自动上传，或点「上传本机记录到云端」。", isError: true)
         } else if status == .error {
             setActionMessage(statusText, isError: true)
         } else if pendingChoice == nil {
@@ -454,7 +393,7 @@ final class SyncEngine: ObservableObject {
 
     private func prepareForce(kind: SyncForceConfirmation.Kind) async {
         guard currentUser != nil else {
-            setActionMessage("请先登录后再同步。", isError: true)
+            setActionMessage("请先登录坚果云后再同步。", isError: true)
             return
         }
         if uploading || checking { return }
@@ -488,8 +427,8 @@ final class SyncEngine: ObservableObject {
             )
             setActionMessage("", isError: false)
         } catch {
-            if let cloudError = error as? CloudBaseError, cloudError.isAuthError, handleSessionLost() {
-                // 已按被挤下线处理
+            if let webdavError = error as? WebDAVError, webdavError.isAuthError, handleSessionLost() {
+                // 已按登录失效处理
             } else {
                 setActionMessage(Self.friendlyMessage(error, fallback: "读取云端记录失败"), isError: true)
             }
@@ -555,8 +494,8 @@ final class SyncEngine: ObservableObject {
         } catch {
             checking = false
             saveMeta { $0.pending = true }
-            if let cloudError = error as? CloudBaseError, cloudError.isAuthError, handleSessionLost() {
-                // 已按被挤下线处理
+            if let webdavError = error as? WebDAVError, webdavError.isAuthError, handleSessionLost() {
+                // 已按登录失效处理
             } else {
                 setStatus(.error, Self.friendlyMessage(error, fallback: "同步失败"))
             }
@@ -564,48 +503,13 @@ final class SyncEngine: ObservableObject {
         refreshDerivedTexts()
     }
 
-    /// 三路查询合并去重后按归属过滤（与网页版 fetchCloudDocs 一致）：
-    /// {_openid:"{openid}"}、{uid:uid}、{_openid:uid}，某一路被安全规则
-    /// 拒绝时忽略，只要有一路成功即可。
+    /// 读取坚果云同步文件（固定路径一份文件）。
+    /// 返回数组是为了沿用旧版调用形态：0 份 = 云端暂无记录，1 份 = 云端记录。
     private func fetchCloudDocs() async throws -> [CloudDocument] {
-        guard let user = currentUser else { throw CloudBaseError.notLoggedIn }
-        let queries: [[String: String]] = [
-            ["_openid": "{openid}"],
-            ["uid": user.uid],
-            ["_openid": user.uid],
-        ]
-        var successes: [[CloudDocument]] = []
-        var firstError: Error?
-        for query in queries {
-            do {
-                successes.append(try await client.fetchDocuments(matching: query, limit: 10))
-            } catch {
-                if firstError == nil { firstError = error }
-            }
-        }
-        guard !successes.isEmpty else {
-            throw firstError ?? CloudBaseError.invalidResponse("读取云端记录失败，请稍后重试。")
-        }
-        var seen = Set<String>()
-        var docs: [CloudDocument] = []
-        for list in successes {
-            for doc in list {
-                let key = doc.id ?? doc.rawJSONString
-                if seen.insert(key).inserted {
-                    docs.append(doc)
-                }
-            }
-        }
-        let owned = docs.filter { doc in
-            // _openid 占位符查询返回的文档系统已保证归属，字段可能不回显；
-            // 显式带了他人标识的才排除。
-            if doc.openid != nil || doc.uid != nil {
-                return Self.docBelongsToUser(doc, uid: user.uid)
-            }
-            return true
-        }
-        noteCloudDoc(Self.pickCloudDoc(owned, uid: user.uid))
-        return owned
+        guard currentUser != nil else { throw WebDAVError.notLoggedIn }
+        let doc = try await client.fetchDocument()
+        noteCloudDoc(doc)
+        return doc.map { [$0] } ?? []
     }
 
     @discardableResult
@@ -626,7 +530,7 @@ final class SyncEngine: ObservableObject {
         uploading = true
         setStatus(.syncing, "同步中…")
         let now = Self.nowMs()
-        // 只写 payload JSON 字符串一份，data 置空清旧残留（与网页版一致）。
+        // 文件内容与旧 CloudBase 文档同构：payload 一份，data 置空。
         let fields: [String: Any] = [
             "uid": user.uid,
             "payload": Self.canonical(data),
@@ -665,39 +569,10 @@ final class SyncEngine: ObservableObject {
             }
 
             func writeAll(_ targets: [CloudDocument]) async throws -> String? {
-                if targets.isEmpty {
-                    return try await client.addDocument(fields: fields)
-                }
-                // 同一账号若有多份文档，全部写成同一份完整记录。
-                var lastID: String?
-                for target in targets {
-                    do {
-                        try await client.updateDocument(
-                            id: target.id,
-                            matching: ["_openid": "{openid}"],
-                            fields: fields
-                        )
-                    } catch {
-                        // 与网页版相同的兜底顺序：占位符查询 → uid 查询。
-                        do {
-                            try await client.updateDocument(
-                                id: nil,
-                                matching: ["_openid": "{openid}"],
-                                fields: fields,
-                                multi: true
-                            )
-                        } catch {
-                            try await client.updateDocument(
-                                id: nil,
-                                matching: ["uid": user.uid],
-                                fields: fields,
-                                multi: true
-                            )
-                        }
-                    }
-                    lastID = target.id
-                }
-                return lastID
+                // 坚果云固定路径一份文件，PUT 覆盖即可。
+                _ = targets
+                try await client.uploadDocument(fields: fields)
+                return JianguoyunConfig.folderName + "/" + JianguoyunConfig.fileName
             }
 
             func attempt(retried: Bool) async throws -> String? {
@@ -716,7 +591,7 @@ final class SyncEngine: ObservableObject {
                 }
                 let localSum = Self.summarize(data)
                 let cloudSum = Self.summarize(cloudData)
-                throw CloudBaseError.invalidResponse(
+                throw WebDAVError.invalidResponse(
                     "上传后回读校验不一致，未标记为已同步：本机已答 \(localSum.answered) 题/错题 \(localSum.wrong)，云端回读已答 \(cloudSum.answered) 题/错题 \(cloudSum.wrong)。请点「上传本机记录到云端」重试。"
                 )
             }
@@ -755,7 +630,7 @@ final class SyncEngine: ObservableObject {
             uploading = false
             uploadQueued = false
             saveMeta { $0.pending = true }
-            if let cloudError = error as? CloudBaseError, cloudError.isAuthError, handleSessionLost() {
+            if let webdavError = error as? WebDAVError, webdavError.isAuthError, handleSessionLost() {
                 return false
             }
             setStatus(.error, Self.friendlyMessage(error, fallback: "同步失败"))
@@ -847,8 +722,9 @@ final class SyncEngine: ObservableObject {
         }
     }
 
-    /// 4 秒轮询 dirtyHash：onLocalChange 万一漏报，
-    /// 「显示已同步后新答的题」也能被发现并自动上传。
+    /// 30 秒轮询 dirtyHash：onLocalChange 万一漏报，
+    /// 「显示已同步后新答的题」也能被发现；发现后走 60 秒防抖上传，
+    /// 不立即传，省坚果云上传流量。
     private func startPolling() {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
@@ -876,29 +752,57 @@ final class SyncEngine: ObservableObject {
            changedSincePoll || (meta.pending == true && status != .error) {
             saveMeta { $0.pending = true }
             setStatus(.pending, "有记录待同步")
-            _ = await uploadNow(allowEmpty: false, existingDocs: nil)
+            scheduleUpload()
         }
     }
 
     private func handleForeground() {
         guard currentUser != nil else { return }
         let now = Date()
-        guard now.timeIntervalSince(lastForegroundCheckAt) > 10 else { return }
+        guard now.timeIntervalSince(lastForegroundCheckAt) > 60 else { return }
         lastForegroundCheckAt = now
         Task { [weak self] in
             await self?.initialCheck(freshLogin: false, prevMeta: nil)
         }
     }
 
-    /// 非主动退出时登录态失效：明确提示被挤下线，状态点变橙，
-    /// 不要静默变回未登录。返回是否已按被挤处理。
+    /// 切后台时把攒着的记录补传上去（不等 60 秒防抖），
+    /// 用后台任务争取上传完成的时间。没待传记录时什么都不做。
+    private func handleBackground() {
+        guard currentUser != nil, pendingChoice == nil, pendingForce == nil else { return }
+        let meta = loadMeta()
+        let data = localData()
+        let dirtyChanged = meta.lastDirtyHash.map { $0 != Self.dirtyHash(data) } ?? false
+        guard meta.pending == true || dirtyChanged else { return }
+        guard Self.hasMeaningfulData(data) else { return }
+        debounceTask?.cancel()
+        // 用引用盒子持有后台任务 ID，供过期回调和上传完成时安全结束任务。
+        final class TaskBox { var id: UIBackgroundTaskIdentifier = .invalid }
+        let box = TaskBox()
+        box.id = UIApplication.shared.beginBackgroundTask(withName: "shuati-sync-upload") {
+            if box.id != .invalid {
+                UIApplication.shared.endBackgroundTask(box.id)
+                box.id = .invalid
+            }
+        }
+        Task { [weak self] in
+            _ = await self?.uploadNow(allowEmpty: false, existingDocs: nil)
+            if box.id != .invalid {
+                UIApplication.shared.endBackgroundTask(box.id)
+                box.id = .invalid
+            }
+        }
+    }
+
+    /// 非主动退出时凭证失效（401）：清掉 Keychain 凭证并明确提示重新登录，
+    /// 不要静默变回未登录。返回是否已按登录失效处理。
     @discardableResult
     private func handleSessionLost() -> Bool {
         if signingOut { return false }
-        if currentUser == nil, status != .kicked, !Self.wasLoggedIn(loadMeta()) {
+        if currentUser == nil, status != .kicked {
             return false
         }
-        client.clearSession()
+        client.clearCredentials()
         currentUser = nil
         isLoggedIn = false
         userLabel = ""
@@ -949,7 +853,7 @@ final class SyncEngine: ObservableObject {
             lastUploadText: meta.lastUploadAt.map { Self.formatTime(ms: $0) } ?? "无",
             lastPullText: meta.lastPullAt.map { Self.formatTime(ms: $0) } ?? "无",
             lastCheckText: lastCheckAtMs > 0 ? Self.formatTime(ms: lastCheckAtMs) : nil,
-            uidTail: currentUser.map { String($0.uid.suffix(6)) } ?? ""
+            uidTail: ""
         )
     }
 
@@ -970,14 +874,6 @@ final class SyncEngine: ObservableObject {
         }
     }
 
-    private static func wasLoggedIn(_ meta: SyncMeta) -> Bool {
-        if meta.loggedIn == true { return true }
-        if meta.loggedIn == false { return false }
-        return !(meta.uid ?? "").isEmpty
-            && (!(meta.username ?? "").isEmpty || !(meta.email ?? "").isEmpty
-                || !(meta.displayName ?? "").isEmpty)
-    }
-
     private static func nowMs() -> Int64 {
         Int64(Date().timeIntervalSince1970 * 1000)
     }
@@ -987,8 +883,8 @@ final class SyncEngine: ObservableObject {
     }
 
     private static func friendlyMessage(_ error: Error, fallback: String) -> String {
-        if let cloudError = error as? CloudBaseError {
-            return cloudError.errorDescription ?? fallback
+        if let webdavError = error as? WebDAVError {
+            return webdavError.errorDescription ?? fallback
         }
         return fallback + "（\(String(error.localizedDescription.prefix(120)))）"
     }
@@ -1005,57 +901,17 @@ final class SyncEngine: ObservableObject {
         return formatTime(Date(timeIntervalSince1970: TimeInterval(ms) / 1000))
     }
 
-    // MARK: 校验与展示（与网页版规则一致）
-
-    static func isValidEmail(_ email: String) -> Bool {
-        email.range(of: #"^[^\s@]+@[^\s@]+\.[^\s@]+$"#, options: .regularExpression) != nil
-    }
-
-    /// 官方规则：用户名 5–24 位，字母/数字/-/_，不能纯数字，-_ 不能在首尾。
-    static func validateUsername(_ username: String) -> String? {
-        let valid = username.range(
-            of: #"^[A-Za-z0-9][A-Za-z0-9_-]{3,22}[A-Za-z0-9]$"#,
-            options: .regularExpression
-        ) != nil && username.range(of: "[A-Za-z]", options: .regularExpression) != nil
-        return valid ? nil : "用户名需 5–24 位，只能用字母、数字、-、_，不能是纯数字，- 和 _ 不能在开头或结尾。"
-    }
-
-    /// 官方密码规则：8–32 位，包含字母和数字。
-    static func validatePassword(_ password: String) -> String? {
-        let valid = password.count >= 8 && password.count <= 32
-            && password.range(of: "[A-Za-z]", options: .regularExpression) != nil
-            && password.range(of: "[0-9]", options: .regularExpression) != nil
-        return valid ? nil : "密码需 8–32 位，并同时包含字母和数字。"
-    }
-
-    static func validateLoginIdentity(_ identity: String) -> String? {
-        if identity.isEmpty { return "请输入用户名或邮箱。" }
-        if identity.contains("@") {
-            return isValidEmail(identity) ? nil : "邮箱格式不正确，请检查后再试。"
-        }
-        if let error = validateUsername(identity) {
-            return error + "也可以直接填注册邮箱登录。"
-        }
-        return nil
-    }
-
-    static func maskEmail(_ email: String) -> String {
-        guard let at = email.firstIndex(of: "@") else { return email }
-        let name = String(email[..<at])
-        let domain = String(email[email.index(after: at)...])
-        let shown = name.count <= 2 ? String(name.prefix(1)) + "*" : String(name.prefix(2)) + "***"
-        return shown + "@" + domain
-    }
+    // MARK: 展示
 
     static func displayLabel(_ user: CloudUser?) -> String {
         guard let user else { return "" }
         if !user.username.isEmpty { return user.username }
-        if !user.email.isEmpty { return maskEmail(user.email) }
+        if !user.email.isEmpty { return user.email }
         if !user.displayName.isEmpty { return user.displayName }
         return "已登录"
     }
 
-    // MARK: 纯逻辑（照搬网页版 cloud-sync.js）
+    // MARK: 纯逻辑（沿用旧版，与网页版 cloud-sync.js 一致）
 
     private static let excludeKeys: Set<String> = ["qb.cloudSync", "qb.wxTipClosed"]
     private static let trivialKeys: Set<String> = [
@@ -1122,6 +978,13 @@ final class SyncEngine: ObservableObject {
         return try? JSONSerialization.jsonObject(with: data)
     }
 
+    private static func jsonString(_ object: Any) -> String? {
+        guard JSONSerialization.isValidJSONObject(object),
+              let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
     /// 本机是否有值得保护的记录（只有主题/设置/考试配置不算）。
     static func hasMeaningfulData(_ data: [String: String]) -> Bool {
         for (key, value) in data {
@@ -1173,8 +1036,8 @@ final class SyncEngine: ObservableObject {
         return summary
     }
 
-    /// 云端文档兼容三种形态：v3/v2 payload JSON 字符串、v1 data 平铺键、
-    /// 以及数据库层把带点号键展开成嵌套对象或记录落在文档顶层。
+    /// 云端文件兼容多种形态：payload JSON 字符串、data 平铺键、
+    /// 以及带点号键展开成嵌套对象或记录落在文件顶层。
     static func normalizeCloudData(_ doc: CloudDocument) -> [String: String] {
         let raw = safeParse(doc.rawJSONString) as? [String: Any] ?? [:]
         if let payload = doc.payload, !payload.isEmpty,
@@ -1222,7 +1085,10 @@ final class SyncEngine: ObservableObject {
         case empty
     }
 
-    /// 决定同步动作（照搬网页版 decideSync）。
+    /// 决定同步动作（沿用旧版 decideSync）。
+    /// 首次切坚果云时 meta.uid 是旧 CloudBase uid、与坚果云账号不同，
+    /// 本机与云端都有记录必然走 .choose 让用户选，绝不静默覆盖；
+    /// 云端无文件走 .upload 上传本机。
     static func decideSync(localData: [String: String], cloudDoc: CloudDocument?,
                            meta: SyncMeta, uid: String) -> SyncAction {
         guard let cloudDoc else {
@@ -1449,7 +1315,7 @@ final class SyncEngine: ObservableObject {
         func transform(_ key: String, _ fn: (Any) -> Any) {
             guard let text = out[key], let parsed = safeParse(text) else { return }
             let result = fn(parsed)
-            if let json = CloudBaseClient.jsonString(result) {
+            if let json = Self.jsonString(result) {
                 out[key] = json
             }
         }
