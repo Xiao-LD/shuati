@@ -21,8 +21,8 @@ jobs:
           import base64, gzip, glob, hashlib, os
           banks = 'ShuatiBen/Resources/banks'
           expected = {
-              'biandian-mid': '248c57ac372f8a7bd135be52bbabb096ad599f5890b7fcff504956984720085e',
-              'gaoji': 'c73b7652d824110c40e8dfa26c46ae80410282f41c93961feb6aa39e86cfe3c2',
+              'biandian-mid': '736127a76fd69221bb87aa7e80cdf2e84a4243d36cbf5b97763a29dd2e02d781',
+              'gaoji': 'f00ff8991740eaec1f2473037f8f435458cd13c4fa10ac98ea0f6470cad14f65',
           }
           for name, sha in expected.items():
               parts = sorted(glob.glob(f'{banks}/parts/{name}.json.gz.b64.part*'))
