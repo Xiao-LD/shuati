@@ -32,7 +32,6 @@ private func examDateText(ms: Double) -> String {
 private func examSourceLabel(_ source: String) -> String {
     switch source {
     case "high": return "高级工题库"
-    case "moni": return "摸底试卷"
     case "mix": return "混合"
     case "mid": return "中级工题库"
     default: return BankID(rawValue: source).name
@@ -42,7 +41,6 @@ private func examSourceLabel(_ source: String) -> String {
 private func examSourceBanks(_ source: String) -> [BankID] {
     switch source {
     case "high": return [.high]
-    case "moni": return [.moni]
     case "mix": return BankStore.allBankIDs
     case "mid": return [.mid]
     default: return [BankID(rawValue: source)]
@@ -53,7 +51,6 @@ private func examSourceKey(for bank: BankID) -> String {
     switch bank {
     case .mid: return "mid"
     case .high: return "high"
-    case .moni: return "moni"
     default: return bank.rawValue
     }
 }
@@ -208,7 +205,7 @@ private struct ExamScoreSummary: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 if entry.source == "mix" {
-                    Text("中级工 \(entry.midCount) 题 · 高级工 \(entry.highCount) 题 · 摸底试卷 \(entry.moniCount) 题")
+                    Text("中级工 \(entry.midCount) 题 · 高级工 \(entry.highCount) 题")
                         .font(.subheadline)
                 } else {
                     Text("\(examSourceLabel(entry.source)) · 共 \(entry.total) 题")
@@ -491,7 +488,7 @@ private struct ExamHistoryView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if entry.source == "mix" {
-                    Text("中级工 \(entry.midCount) 题 / 高级工 \(entry.highCount) 题 / 摸底试卷 \(entry.moniCount) 题")
+                    Text("中级工 \(entry.midCount) 题 / 高级工 \(entry.highCount) 题")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -631,7 +628,7 @@ struct ExamView: View {
 
     private func loadCfg() {
         let cfg = store.examCfg
-        source = (["mid", "high", "moni", "mix"].contains(cfg.source) || cfg.source.hasPrefix("imp-")) ? cfg.source : "mid"
+        source = (["mid", "high", "mix"].contains(cfg.source) || cfg.source.hasPrefix("imp-")) ? cfg.source : "mid"
         singleText = "\(max(0, cfg.single))"
         multiText = "\(max(0, cfg.multi))"
         judgeText = "\(max(0, cfg.judge))"
@@ -674,7 +671,7 @@ struct ExamView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("题库来源")
                         .font(.headline)
-                    let sourceOptions: [(String, String)] = [("mid", "中级工"), ("high", "高级工"), ("moni", "摸底试卷")]
+                    let sourceOptions: [(String, String)] = [("mid", "中级工"), ("high", "高级工")]
                         + store.importedBanks.map { ($0.id, $0.name) }
                         + [("mix", "混合")]
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -871,7 +868,7 @@ struct ExamView: View {
                 }
                 if picked.count >= want { break }
             }
-            let bankOrder: [BankID: Int] = [.mid: 0, .high: 1, .moni: 2]
+            let bankOrder: [BankID: Int] = [.mid: 0, .high: 1]
             picked.sort {
                 (bankOrder[$0.bank] ?? 0, $0.index) < (bankOrder[$1.bank] ?? 0, $1.index)
             }
@@ -1234,7 +1231,6 @@ struct ExamView: View {
             source: resultSource,
             midCount: exam.items.filter { $0.bank == .mid }.count,
             highCount: exam.items.filter { $0.bank == .high }.count,
-            moniCount: exam.items.filter { $0.bank == .moni }.count,
             items: exam.items,
             answers: exam.answers,
             right: right,
