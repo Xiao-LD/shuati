@@ -18,7 +18,7 @@ final class AppStore: ObservableObject {
     @Published var history: [HistoryEntry] = []
     @Published var importedBanks: [ImportedBankMeta] = []
 
-    /// 内置三本 + 导入题库（首页展示顺序）。
+    /// 内置两本 + 导入题库（首页展示顺序）。
     var allBankIDs: [BankID] { BankID.builtins + importedBanks.map { $0.bankID } }
 
     /// 每次保存记录（进度/错题本/考试/历史）后回调，供云同步防抖上传。
@@ -162,7 +162,6 @@ final class AppStore: ObservableObject {
             entry.answers = sanitizeAnswers(entry.answers, items: entry.items)
             entry.midCount = entry.items.filter { $0.bank == .mid }.count
             entry.highCount = entry.items.filter { $0.bank == .high }.count
-            entry.moniCount = entry.items.filter { $0.bank == .moni }.count
             entry.total = entry.items.count
             entry.right = max(0, min(entry.right, entry.total))
             entry.seconds = max(0, entry.seconds)

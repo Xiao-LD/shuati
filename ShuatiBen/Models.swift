@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - 题库标识
 
-/// 题库标识。内置三本 rawValue 与网页版一致；导入题库为 "imp-<随机>"。
+/// 题库标识。内置两本 rawValue 与网页版一致；导入题库为 "imp-<随机>"。
 /// Codable 编码为纯字符串，与网页版 ExamItem.bank 格式兼容。
 struct BankID: RawRepresentable, Hashable, Codable {
     let rawValue: String
@@ -10,9 +10,8 @@ struct BankID: RawRepresentable, Hashable, Codable {
 
     static let mid = BankID(rawValue: "biandian-mid")
     static let high = BankID(rawValue: "gaoji")
-    static let moni = BankID(rawValue: "moni")
-    static let builtins: [BankID] = [.mid, .high, .moni]
-    /// 兼容旧代码：仅内置三本。含导入题库的完整列表见 BankStore.allBankIDs。
+    static let builtins: [BankID] = [.mid, .high]
+    /// 兼容旧代码：仅内置两本。含导入题库的完整列表见 BankStore.allBankIDs。
     static let allCases: [BankID] = builtins
 
     var isBuiltin: Bool { Self.builtins.contains(self) }
@@ -22,7 +21,6 @@ struct BankID: RawRepresentable, Hashable, Codable {
         switch self {
         case .mid: return "变配电中级工题库"
         case .high: return "高级工题库"
-        case .moni: return "变电摸底试卷"
         default: return ImportedBankStore.name(for: self) ?? rawValue
         }
     }
@@ -31,7 +29,6 @@ struct BankID: RawRepresentable, Hashable, Codable {
         switch self {
         case .mid: return "中级工"
         case .high: return "高级工"
-        case .moni: return "摸底试卷"
         default:
             let n = name
             return n.count > 8 ? String(n.prefix(8)) + "…" : n
@@ -159,7 +156,7 @@ struct ExamCfg: Codable {
     var single: Int = 0
     var multi: Int = 0
     var judge: Int = 0
-    var source: String = "mid" // mid / high / moni / mix
+    var source: String = "mid" // mid / high / mix，另可为导入题库的 imp-*
     var duration: Int = 30
 }
 
@@ -174,7 +171,6 @@ struct HistoryEntry: Codable, Identifiable {
     var source: String
     var midCount: Int
     var highCount: Int
-    var moniCount: Int
     var items: [ExamItem]
     var answers: [String: [String]]
     var right: Int
@@ -361,7 +357,7 @@ extension ExamCfg {
         multi = max(0, try c.decodeIfPresent(Int.self, forKey: .multi) ?? 0)
         judge = max(0, try c.decodeIfPresent(Int.self, forKey: .judge) ?? 0)
         let rawSource = try c.decodeIfPresent(String.self, forKey: .source) ?? "mid"
-        source = (["mid", "high", "moni", "mix"].contains(rawSource) || rawSource.hasPrefix("imp-")) ? rawSource : "mid"
+        source = (["mid", "high", "mix"].contains(rawSource) || rawSource.hasPrefix("imp-")) ? rawSource : "mid"
         let rawDuration = try c.decodeIfPresent(Int.self, forKey: .duration) ?? 30
         duration = (0...600).contains(rawDuration) ? rawDuration : 30
     }
@@ -394,7 +390,7 @@ extension TypeStat {
 
 extension HistoryEntry {
     private enum CodingKeys: String, CodingKey {
-        case v, finishedAt, source, midCount, highCount, moniCount
+        case v, finishedAt, source, midCount, highCount
         case items, answers, right, total, byType, seconds, duration, auto
     }
 
@@ -403,10 +399,9 @@ extension HistoryEntry {
         v = try c.decodeIfPresent(Int.self, forKey: .v) ?? 2
         finishedAt = try c.decodeIfPresent(Double.self, forKey: .finishedAt) ?? 0
         let rawSource = try c.decodeIfPresent(String.self, forKey: .source) ?? "mid"
-        source = (["mid", "high", "moni", "mix"].contains(rawSource) || rawSource.hasPrefix("imp-")) ? rawSource : "mid"
+        source = (["mid", "high", "mix"].contains(rawSource) || rawSource.hasPrefix("imp-")) ? rawSource : "mid"
         midCount = try c.decodeIfPresent(Int.self, forKey: .midCount) ?? 0
         highCount = try c.decodeIfPresent(Int.self, forKey: .highCount) ?? 0
-        moniCount = try c.decodeIfPresent(Int.self, forKey: .moniCount) ?? 0
         items = try c.decodeIfPresent([ExamItem].self, forKey: .items) ?? []
         answers = try c.decodeIfPresent([String: [String]].self, forKey: .answers) ?? [:]
         right = try c.decodeIfPresent(Int.self, forKey: .right) ?? 0
@@ -424,7 +419,6 @@ extension HistoryEntry {
         try c.encode(source, forKey: .source)
         try c.encode(midCount, forKey: .midCount)
         try c.encode(highCount, forKey: .highCount)
-        try c.encode(moniCount, forKey: .moniCount)
         try c.encode(items, forKey: .items)
         try c.encode(answers, forKey: .answers)
         try c.encode(right, forKey: .right)
